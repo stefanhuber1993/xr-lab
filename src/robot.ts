@@ -19,6 +19,9 @@ export class RobotSystem extends createSystem({
 }) {
   private lookAtTarget = new Vector3();
   private robotPosition = new Vector3();
+  // NaN = not recorded yet. The scene applies the authored transform after
+  // 'qualify' fires, so the base height is taken on the first frame instead.
+  private baseY = NaN;
 
   init(): void {
     this.queries.robotClicked.subscribe('qualify', (entity) => {
@@ -26,12 +29,16 @@ export class RobotSystem extends createSystem({
     });
   }
 
-  update(): void {
+  update(_delta: number, time: number): void {
     this.queries.robot.entities.forEach((entity) => {
       const robot = entity.object3D;
       if (robot == null) {
         return;
       }
+      if (Number.isNaN(this.baseY)) {
+        this.baseY = robot.position.y;
+      }
+      robot.position.y = this.baseY + 0.1 * Math.sin(10.0 * time);
       this.player.head.updateWorldMatrix(true, false);
       robot.updateWorldMatrix(true, false);
       this.lookAtTarget.setFromMatrixPosition(this.player.head.matrixWorld);
