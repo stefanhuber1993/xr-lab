@@ -10,7 +10,7 @@
   },
   "world": {
     "xr": {
-      "mode": "vr",
+      "mode": "ar",
       "offer": "always",
       "features": {
         "handTracking": true
@@ -37,9 +37,7 @@
       }
     },
     "features": {
-      "locomotion": {
-        "useWorker": true
-      },
+      "locomotion": false,
       "grabbing": true,
       "physics": false,
       "sceneUnderstanding": false,

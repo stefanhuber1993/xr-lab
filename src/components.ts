@@ -6,6 +6,6 @@
  */
 
 import { defineComponents } from '@iwsdk/core';
-import { Robot } from './robot-component.js';
+import { Protein } from './protein/protein-component.js';
 
-export default defineComponents([Robot]);
+export default defineComponents([Protein]);
