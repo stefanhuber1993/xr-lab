@@ -1,0 +1,59 @@
+{
+  "version": "iwsdk.scene.v1",
+  "units": "meters",
+  "components": {},
+  "environment": {
+    "toneMapping": "none",
+    "exposure": 1,
+    "shadows": false,
+    "shadowMapType": "pcf"
+  },
+  "resources": {},
+  "authoring": {
+    "views": [
+      {
+        "id": "hero",
+        "role": "hero",
+        "projection": "perspective",
+        "position": [0, 1.6, 0.3],
+        "target": [0, 1.25, -0.75],
+        "fov": 60
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "gravity-field",
+      "name": "Gravity Field",
+      "components": {
+        "GravityField": {
+          "scenario": "galaxy",
+          "resetCount": 0,
+          "backend": "auto",
+          "particles": 65536,
+          "substeps": 4,
+          "timeScale": 1,
+          "lensing": true,
+          "roomDim": 0.5,
+          "pointSize": 0.0035,
+          "sound": true,
+          "center": [0, 1.25, -0.75]
+        }
+      }
+    },
+    {
+      "id": "welcome-panel",
+      "name": "Welcome Panel",
+      "content": { "type": "asset", "asset": "welcome-panel" },
+      "transform": {
+        "position": [-0.75, 1.15, -0.4],
+        "rotationDeg": [-10, 55, 0],
+        "scale": 0.1
+      },
+      "components": {
+        "PokeInteractable": {},
+        "RayInteractable": {}
+      }
+    }
+  ]
+}

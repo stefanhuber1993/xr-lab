@@ -1,0 +1,37 @@
+<!--
+  Event Horizon control panel. Horizon kit Panel/Button; Lucide icons.
+-->
+<style>
+  .panel-root { flex-direction: column; width: 460px; }
+  .panel-content { flex-direction: column; gap: 6px; padding: 22px; padding-bottom: 12px; }
+  .eyebrow { color: #f5b041; font-size: 14px; font-weight: 700; letter-spacing: 1.4px; }
+  .heading { color: #fafaf7; font-size: 32px; font-weight: 700; line-height: 38px; }
+  .body { color: #dddfe3; font-size: 18px; line-height: 25px; }
+  .row { flex-direction: row; gap: 10px; padding-left: 22px; padding-right: 22px; padding-bottom: 14px; }
+  .button { justify-content: flex-start; margin-left: 22px; margin-right: 22px; margin-bottom: 14px; }
+  .chip { flex-grow: 1; justify-content: center; }
+  .button-label { transform-translate-y: 1px; }
+</style>
+<Panel class="panel-root">
+  <div class="panel-content">
+    <div class="eyebrow">XR LAB - GRAVITY</div>
+    <div class="heading">Event Horizon</div>
+    <div class="body">Open hand: sweep the stardust.</div>
+    <div class="body">Pinch the air: a gravity well in your fingers.</div>
+    <div class="body">Pinch a planet or hole: grab and throw.</div>
+    <div class="body">Pinch with both hands close: forge a black hole.</div>
+  </div>
+  <div class="row">
+    <Button id="btn-galaxy" class="chip" variant="secondary"><ButtonLabel>Galaxy</ButtonLabel></Button>
+    <Button id="btn-binary" class="chip" variant="secondary"><ButtonLabel>Binary</ButtonLabel></Button>
+    <Button id="btn-nebula" class="chip" variant="secondary"><ButtonLabel>Nebula</ButtonLabel></Button>
+  </div>
+  <Button id="xr-button" class="button">
+    <ButtonIcon><RectangleGoggles></RectangleGoggles></ButtonIcon>
+    <ButtonLabel class="button-label">Enter AR</ButtonLabel>
+  </Button>
+  <Button id="exit-button" class="button" style="display: none">
+    <ButtonIcon><LogIn></LogIn></ButtonIcon>
+    <ButtonLabel class="button-label">Exit to Browser</ButtonLabel>
+  </Button>
+</Panel>

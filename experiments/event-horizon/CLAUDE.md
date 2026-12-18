@@ -1,0 +1,35 @@
+# Event Horizon
+
+Experiment-specific notes for Claude. Lab-wide rules are in the root CLAUDE.md.
+
+## Goal
+
+A meditative, playful gravity sandbox in AR for scientists:
+- 65k WebGPU dust particles (test particles) around planets and black holes, rendered as additive glowing points, with the room passthrough dimmed 50 %.
+- Hands: open hand = joint-sphere colliders that sweep dust and flick bodies; pinch = gravity well; pinch a body = grab and throw; both hands pinching close = forge a black hole.
+- Black holes: lensing of the dust in the vertex shader, jets from swallowed dust, inspiral and merger with a GW shell kicking the dust.
+- Room: WebXR plane detection (XRPlane entities) as one-sided finite rectangles; virtual 4.4 m box if there is no room scan.
+- "Working" = stable scenarios for minutes, hand interactions responsive, and 72 fps on the Quest 3.
+
+## Architecture (src/gravity/)
+
+- `gravity-system.ts` glue; `gravity-component.ts` holds tunables and `stat*` read-outs (query them with `ecs query`).
+- `dust-gpu.ts` is one WGSL kernel. All substeps run inside a single dispatch per frame, because the particles are independent and the sources move linearly within the frame. The readback packs x, y, z, heat as unorm16 (8 B per particle), and those bytes are used directly as a normalized Uint16 vertex attribute.
+- `dust-cpu.ts` is the same physics in JS (keep in sync), capped at 12k particles.
+- `bodies.ts` is the CPU N-body for planets and black holes: mergers, eating, plane and hand collisions.
+- `view.ts` holds the shaders: dust with lensing (two draws, primary and secondary images), the black-hole shadow and photon ring, planets and wells.
+- `layout.ts` defines the uniform block, shared by both engines.
+
+## Decisions and findings
+
+- Physics is tuned with a Node harness: bundle a TS script that imports the engine modules with esbuild (`node_modules/.bin/esbuild x.ts --bundle --platform=node`), step for 60 s, and print radius percentiles. This found every stability bug faster than screenshots did:
+  - The bodies' net momentum made everything drift, so it is zeroed at load.
+  - Planets of 0.0005 GM scattered the disk. 0.00015 opens gaps instead.
+  - A circumbinary disk must start at ≥ 2.2 × the binary separation.
+  - A drag of 0.02/s fed the black hole constantly. Now 0.004/s.
+  - Jets at ≥ escape speed filled the room with dust. Now 0.80–0.98 × escape speed, so they fall back like fountains.
+  - Without self-gravity a cloud just disperses. Fixed with the halo, plus rotation at 0.8 × the halo's circular speed.
+- Hand wells pull black holes at only 8 % strength. At full strength (equivalence principle) one pinch drags the galaxy centre to your hand.
+- IWSDK's hand visual is alpha 0 but writes depth: in AR it occludes dust correctly behind your real hand. Keep it.
+- The emulator: WebGPU works in the headless managed browser (about 1 ms GPU round trip on the Mac).
+- Open: not yet measured on the Quest 3 (fps, statGpuMs). It needs the headset worn once, because the Guardian dialog blocks automation. Plane detection is untested on a scanned room.

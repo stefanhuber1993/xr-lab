@@ -99,3 +99,16 @@ Findings from earlier experiments that apply to new ones:
   when judging visuals or performance.
 - **Hand interaction** is what makes these experiments land. Prefer grabbing
   and touching over buttons when there is a choice.
+- **WebGPU in the emulator:** the headless managed browser has WebGPU, so
+  compute code can be tested without a headset (see event-horizon).
+- **Test physics outside the browser:** bundle a small TS script that imports
+  the sim modules with `node_modules/.bin/esbuild x.ts --bundle --platform=node`
+  and run it with node. Printing statistics over 60 simulated seconds finds
+  stability bugs much faster than screenshots do.
+- **Emulator XR sessions:** `xr accept-session` reloads the tab, and any source
+  edit (a Vite HMR reload) ends the XR session. Re-enter XR after each edit.
+- **Quest over ADB:** a headset off your head falls asleep and no page loads.
+  `adb shell input keyevent KEYCODE_WAKEUP` and
+  `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keep it
+  awake. A Guardian or safety dialog still blocks automation until someone
+  clicks it in the headset.
