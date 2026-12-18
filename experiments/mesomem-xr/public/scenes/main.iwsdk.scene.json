@@ -1,0 +1,89 @@
+{
+  "version": "iwsdk.scene.v1",
+  "units": "meters",
+  "components": {},
+  "environment": {
+    "toneMapping": "none",
+    "exposure": 1,
+    "shadows": false,
+    "shadowMapType": "pcf"
+  },
+  "resources": {},
+  "authoring": {
+    "views": [
+      {
+        "id": "hero",
+        "role": "hero",
+        "projection": "perspective",
+        "position": [
+          0,
+          1.5,
+          0.35
+        ],
+        "target": [
+          -0.12,
+          1.28,
+          -0.6
+        ],
+        "fov": 60
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "membrane-sim",
+      "name": "Membrane Sim",
+      "components": {
+        "MembraneSim": {
+          "scene": "patch",
+          "resetCount": 0,
+          "recenterCount": 0,
+          "running": true,
+          "temperature": 0.03,
+          "kTilt": 12,
+          "kSplay": 1,
+          "zeta": 5,
+          "c0": 0,
+          "rc": 2.5,
+          "wc": 2,
+          "friction": 1,
+          "stepsPerFrame": 12,
+          "dt": 0.01,
+          "sigmaM": 0.1,
+          "handCollide": true,
+          "origin": [
+            0,
+            1.3,
+            -0.6
+          ],
+          "yaw": 0
+        }
+      }
+    },
+    {
+      "id": "control-panel",
+      "name": "Control Panel",
+      "content": {
+        "type": "asset",
+        "asset": "control-panel"
+      },
+      "transform": {
+        "position": [
+          -0.42,
+          1.28,
+          -0.48
+        ],
+        "rotationDeg": [
+          -8,
+          20,
+          0
+        ],
+        "scale": 0.1
+      },
+      "components": {
+        "PokeInteractable": {},
+        "RayInteractable": {}
+      }
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+<!--
+  MesoMem control panel. Horizon kit Buttons; numeric rows are -/+ pairs with
+  a value text (ids val-<param>, btn-<param>-dec / -inc). Wired in src/panel.ts.
+-->
+<style>
+  .root { flex-direction: column; width: 440px; }
+  .content { flex-direction: column; gap: 8px; padding-left: 20px; padding-right: 20px; padding-top: 18px; padding-bottom: 12px; }
+  .eyebrow { color: #f5d90a; font-size: 13px; font-weight: 700; letter-spacing: 1.4px; }
+  .title { color: #fafaf7; font-size: 24px; font-weight: 700; }
+  .row { flex-direction: row; gap: 6px; align-items: center; }
+  .section { color: #9aa3b2; font-size: 13px; font-weight: 700; letter-spacing: 1px; margin-top: 6px; }
+  .label { color: #dddfe3; font-size: 17px; width: 150px; }
+  .value { color: #ffffff; font-size: 17px; font-weight: 700; width: 80px; text-align: right; margin-right: 8px; }
+  .grow { flex-grow: 1; }
+  .stat { color: #b9c2d0; font-size: 14px; }
+  .xr { margin-left: 20px; margin-right: 20px; margin-bottom: 18px; }
+</style>
+<Panel class="root">
+  <div class="content">
+    <div class="eyebrow">MESOMEM | ONE-BEAD-THICK MEMBRANE</div>
+    <div class="title">Membrane lab</div>
+
+    <div class="section">SCENE</div>
+    <div class="row">
+      <Button id="btn-scene-patch" class="grow"><ButtonLabel>Patch 6+1</ButtonLabel></Button>
+      <Button id="btn-scene-assembly" class="grow"><ButtonLabel>Assembly</ButtonLabel></Button>
+      <Button id="btn-scene-sheet" class="grow"><ButtonLabel>Sheet</ButtonLabel></Button>
+    </div>
+    <div class="row">
+      <Button id="btn-run" class="grow"><ButtonLabel id="lbl-run">Pause</ButtonLabel></Button>
+      <Button id="btn-reset" class="grow"><ButtonLabel>Reset</ButtonLabel></Button>
+      <Button id="btn-recenter" class="grow"><ButtonLabel>Recenter</ButtonLabel></Button>
+    </div>
+
+    <div class="section">PARAMETERS</div>
+    <div class="row"><div class="label">Temperature kT</div><div id="val-temperature" class="value">0.03</div>
+      <Button id="btn-temperature-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-temperature-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+    <div class="row"><div class="label">Tilt k_tilt</div><div id="val-kTilt" class="value">12</div>
+      <Button id="btn-kTilt-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-kTilt-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+    <div class="row"><div class="label">Splay k_splay</div><div id="val-kSplay" class="value">1.0</div>
+      <Button id="btn-kSplay-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-kSplay-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+    <div class="row"><div class="label">Falloff zeta</div><div id="val-zeta" class="value">5.0</div>
+      <Button id="btn-zeta-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-zeta-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+    <div class="row"><div class="label">Curvature c0</div><div id="val-c0" class="value">0.00</div>
+      <Button id="btn-c0-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-c0-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+    <div class="row"><div class="label">Speed (steps/frame)</div><div id="val-stepsPerFrame" class="value">12</div>
+      <Button id="btn-stepsPerFrame-dec"><ButtonLabel>-</ButtonLabel></Button><Button id="btn-stepsPerFrame-inc"><ButtonLabel>+</ButtonLabel></Button></div>
+
+    <div class="section">LIVE</div>
+    <div id="stat-energy" class="stat">PE/bead -</div>
+    <div id="stat-sim" class="stat">-</div>
+    <div id="stat-hands" class="stat">-</div>
+  </div>
+  <Button id="xr-button" class="xr"><ButtonIcon><RectangleGoggles></RectangleGoggles></ButtonIcon><ButtonLabel>Enter XR</ButtonLabel></Button>
+  <Button id="exit-button" class="xr" style="display: none"><ButtonIcon><LogIn></LogIn></ButtonIcon><ButtonLabel>Exit to Browser</ButtonLabel></Button>
+</Panel>
