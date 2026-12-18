@@ -1,21 +1,26 @@
 /**
  * Glue: reads MembraneSim, runs the MD, couples hands (colliders + pinch grab)
- * and draws the beads.
+ * and room walls, and draws the beads.
  *
- * Frames: the sim lives in a LOCAL σ-unit frame; world = origin + Ry(yaw)·σ_m·local.
- * Hands are converted to that frame once per frame and interpolated across
- * the MD sub-steps, so fast hand motion does not tunnel through beads.
+ * Frames: the sim lives in a LOCAL σ-unit frame;
+ *   world = origin + Ry(yaw)·Rx(tilt)·σ_m·local
+ * (tilt = −90° for the sheet, so its local +z normal points up). Hands and
+ * room planes are converted to that frame every frame; hands are interpolated
+ * across the MD sub-steps so fast motion does not tunnel through beads.
  */
 import {
   createSystem,
+  Euler,
   Quaternion,
   Vector3,
   VisibilityState,
+  XRPlane,
   type Entity,
 } from '@iwsdk/core';
 import { HandTracker, N_SPHERES } from './hands.js';
 import { MembraneSim } from './membrane-component.js';
-import { hexPatch, SCENE_DEFAULTS, SceneId, thermalize, type SceneIdT } from './scenes.js';
+import { planeFromXR, virtualBox, type Plane } from './room.js';
+import { hexPatch, hexSheet, randomFill, SCENE_DEFAULTS, SceneId, thermalize, type SceneIdT } from './scenes.js';
 import { MembraneSim as Sim } from './sim.js';
 import { BeadView } from './view.js';
 
@@ -24,11 +29,17 @@ const SIDES = ['left', 'right'] as const;
 const PRE_PINCH_M = 0.06;
 /** Grab reach beyond the bead surface (m). */
 const GRAB_SLACK_M = 0.03;
-/** Distance in front of / below the eyes when placing the membrane (m). */
+/** Patch: distance in front of / below the eyes (m). */
 const PLACE_DIST = 0.55;
 const PLACE_DROP = 0.25;
-/** Panel position relative to the membrane frame (m, frame axes: +x right, +z to viewer). */
-const PANEL_OFFSET = new Vector3(-0.42, -0.02, 0.12);
+/** Sheet: height below the eyes (waist). */
+const SHEET_DROP = 0.7;
+const MAX_PLANES = 24;
+/** Assembly: bead number density of the lammps-live box (1500 in 20³ σ³). */
+const ASSEMBLY_N = 1500;
+const ASSEMBLY_DENSITY = 1500 / 8000;
+/** Sheet: hex lattice and number of periodic copies per side (2 → 5×5 tiles). */
+const SHEET_COLS = 24, SHEET_ROWS = 24, SHEET_A = 0.8, SHEET_IMG = 2;
 
 interface Grab {
   bead: number;
@@ -40,25 +51,38 @@ interface Grab {
 
 export class MembraneSystem extends createSystem({
   sims: { required: [MembraneSim] },
+  planes: { required: [XRPlane] },
 }) {
   private sim = new Sim();
   private view!: BeadView;
   private readonly hands = new HandTracker();
   private entity: Entity | null = null;
-  private building = false;
   private readonly seen = { reset: -1, scene: '', recenter: 0 };
-  private recenterIn = 0;
   private wasImmersive = false;
+  private xrSettleIn = 0;
+  private panelPlaced = false;
   private frameNo = 0;
   private fps = 72;
+  private sceneId: SceneIdT = SceneId.patch;
 
   // frame transform
   private readonly origin = new Vector3();
   private yaw = 0;
-  private cosY = 1;
-  private sinY = 0;
-  private sigmaM = 0.07;
-  private radius = 1;
+  private tilt = 0;
+  private readonly frameQ = new Quaternion();
+  private readonly frameQInv = new Quaternion();
+  private readonly euler = new Euler(0, 0, 0, 'YXZ');
+  private sigmaM = 0.1;
+  private radius = 0.5;
+  private images = new Float32Array(3);
+
+  // room
+  private worldPlanes: Plane[] = [];
+  private realPlanes = 0;
+  private boxPlanes: Plane[] = [];
+  private readonly localPlanes: Plane[] = Array.from({ length: MAX_PLANES }, () => ({ c: [0, 0, 0], n: [0, 1, 0], u: [1, 0, 0], halfU: 1, halfV: 1 }));
+  private nLocalPlanes = 0;
+  private wallsOn = true;
 
   // hand data in local σ units: previous and current sphere centres per hand
   private readonly hPrev = [new Float64Array(N_SPHERES * 3), new Float64Array(N_SPHERES * 3)];
@@ -69,7 +93,6 @@ export class MembraneSystem extends createSystem({
   private readonly hOn = [false, false];
   private readonly hPre = [false, false];
   private readonly hHad = [false, false];
-  /** Pinch point (local σ) previous/current, and hand orientation in the local frame. */
   private readonly pPrev = [new Vector3(), new Vector3()];
   private readonly pCur = [new Vector3(), new Vector3()];
   private readonly qLocal = [new Quaternion(), new Quaternion()];
@@ -77,12 +100,14 @@ export class MembraneSystem extends createSystem({
   private tint = new Float32Array(0);
   /** σ/τ per (m/s) for the current frame. */
   private velScale = 0;
+  /** Simulated τ per rendered frame. */
+  private tauPerFrame = 1;
 
   private readonly v = new Vector3();
   private readonly v2 = new Vector3();
   private readonly q = new Quaternion();
-  private readonly qYawInv = new Quaternion();
   private readonly eye = new Vector3();
+  private readonly fwd = new Vector3();
   private readonly target = new Vector3();
   private readonly tdir = new Vector3();
   private readonly yAxis = new Vector3(0, 1, 0);
@@ -90,25 +115,63 @@ export class MembraneSystem extends createSystem({
   init(): void {
     this.view = new BeadView();
     this.world.createTransformEntity(this.view.frame);
+    this.world.createTransformEntity(this.view.dome);
     this.sim.external = (s, frac) => this.applyExternal(s, frac);
   }
 
   // ---------------------------------------------------------------- setup
 
+  private headPose(): void {
+    const head = this.player.head;
+    head.updateWorldMatrix(true, false);
+    head.getWorldPosition(this.eye);
+    head.getWorldQuaternion(this.q);
+    this.fwd.set(0, 0, -1).applyQuaternion(this.q);
+    this.fwd.y = 0;
+    if (this.fwd.lengthSq() < 1e-6) this.fwd.set(0, 0, -1);
+    this.fwd.normalize();
+  }
+
   private rebuild(e: Entity): void {
-    this.building = true;
     const scene = e.getValue(MembraneSim, 'scene') as SceneIdT;
     const sceneChanged = scene !== this.seen.scene;
     this.seen.reset = e.getValue(MembraneSim, 'resetCount') as number;
     this.seen.scene = scene;
+    this.sceneId = scene;
     const def = SCENE_DEFAULTS[scene] ?? SCENE_DEFAULTS.patch;
     if (sceneChanged) {
       e.setValue(MembraneSim, 'temperature', def.kT);
       e.setValue(MembraneSim, 'sigmaM', def.sigmaM);
+      e.setValue(MembraneSim, 'stepsPerFrame', def.steps);
     }
     const sim = this.sim;
-    if (scene !== SceneId.patch) console.warn(`[membrane] scene "${scene}" not built yet; loading the patch`);
-    hexPatch(sim, 1, 1.0);
+    this.headPose();
+    if (scene === SceneId.assembly) {
+      if (this.wasImmersive) this.refreshPlanes();
+      this.buildAssembly(e);
+      this.tilt = 0;
+      this.images = new Float32Array(3);
+      this.wallsOn = true;
+      this.view.setDetail(2);
+    } else if (scene === SceneId.sheet) {
+      hexSheet(sim, SHEET_COLS, SHEET_ROWS, SHEET_A);
+      this.tilt = -Math.PI / 2;
+      const img: number[] = [0, 0, 0];
+      for (let i = -SHEET_IMG; i <= SHEET_IMG; i++)
+        for (let j = -SHEET_IMG; j <= SHEET_IMG; j++) if (i || j) img.push(i * sim.L[0], j * sim.L[1], 0);
+      this.images = new Float32Array(img);
+      this.wallsOn = false;
+      this.view.setDetail(2);
+    } else {
+      hexPatch(sim, 1, 1.0);
+      this.tilt = 0;
+      this.images = new Float32Array(3);
+      this.wallsOn = true;
+      this.view.setDetail(4);
+    }
+    const vr = scene === SceneId.sheet;
+    this.view.dome.visible = vr;
+    this.view.setFog(vr, 2.5, 9);
     sim.inertia = def.inertia;
     this.radius = def.drawDiameter / 2;
     this.readParams(e);
@@ -117,9 +180,81 @@ export class MembraneSystem extends createSystem({
     this.tint = new Float32Array(sim.n);
     this.grabs[0] = this.grabs[1] = null;
     e.setValue(MembraneSim, 'statN', sim.n);
-    if (this.world.visibilityState.peek() !== VisibilityState.NonImmersive) this.recenterIn = 1;
-    console.info(`[membrane] ${scene}: ${sim.n} beads`);
-    this.building = false;
+    if (scene !== SceneId.assembly) this.place(e);
+    this.readPlacement(e);
+    console.info(`[membrane] ${scene}: ${sim.n} beads, σ = ${(e.getValue(MembraneSim, 'sigmaM') as number).toFixed(3)} m`);
+  }
+
+  /** Fill the room (scanned planes, else a 3×2.4×3 m box around you) with a gas at the repo's density. */
+  private buildAssembly(e: Entity): void {
+    let x0 = this.eye.x - 1.5, x1 = this.eye.x + 1.5, z0 = this.eye.z - 1.5, z1 = this.eye.z + 1.5, y1 = 2.4;
+    if (this.realPlanes > 0) {
+      x0 = z0 = Infinity; x1 = z1 = -Infinity; y1 = 0;
+      for (const p of this.worldPlanes.slice(0, this.realPlanes)) {
+        const w = [p.n[1] * p.u[2] - p.n[2] * p.u[1], p.n[2] * p.u[0] - p.n[0] * p.u[2], p.n[0] * p.u[1] - p.n[1] * p.u[0]];
+        for (const su of [-1, 1]) for (const sv of [-1, 1]) {
+          const cx = p.c[0] + su * p.halfU * p.u[0] + sv * p.halfV * w[0];
+          const cy = p.c[1] + su * p.halfU * p.u[1] + sv * p.halfV * w[1];
+          const cz = p.c[2] + su * p.halfU * p.u[2] + sv * p.halfV * w[2];
+          x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); z0 = Math.min(z0, cz); z1 = Math.max(z1, cz); y1 = Math.max(y1, cy);
+        }
+      }
+      x0 = Math.max(x0, this.eye.x - 3.5); x1 = Math.min(x1, this.eye.x + 3.5);
+      z0 = Math.max(z0, this.eye.z - 3.5); z1 = Math.min(z1, this.eye.z + 3.5);
+      y1 = Math.min(Math.max(y1, 1.8), 2.8);
+    }
+    const m = 0.05;
+    x0 += m; x1 -= m; z0 += m; z1 -= m;
+    const y0 = 0.02;
+    y1 -= m;
+    const V = (x1 - x0) * (y1 - y0) * (z1 - z0);
+    const sigma = Math.min(0.2, Math.max(0.07, Math.cbrt((V * ASSEMBLY_DENSITY) / ASSEMBLY_N)));
+    e.setValue(MembraneSim, 'sigmaM', sigma);
+    randomFill(this.sim, ASSEMBLY_N, (x1 - x0) / sigma, (y1 - y0) / sigma, (z1 - z0) / sigma);
+    const o = e.getVectorView(MembraneSim, 'origin');
+    o[0] = x0; o[1] = y0; o[2] = z0;
+    e.setValue(MembraneSim, 'yaw', 0);
+    // Without a room scan the box itself is the wall (nothing would stop the gas otherwise).
+    const half = Math.max(x1 - x0, z1 - z0) / 2;
+    this.boxPlanes = virtualBox((x0 + x1) / 2, (z0 + z1) / 2, half, y1).map((p, k) => {
+      // virtualBox is square; make the side walls match the real extents
+      if (k === 2) p.c[0] = x0; if (k === 3) p.c[0] = x1; if (k === 4) p.c[2] = z0; if (k === 5) p.c[2] = z1;
+      return p;
+    });
+  }
+
+  /** Patch: in front of the viewer, facing them. Sheet: centred on the viewer at waist height. */
+  private place(e: Entity): void {
+    this.headPose();
+    const o = e.getVectorView(MembraneSim, 'origin');
+    const yaw = Math.atan2(this.fwd.x, this.fwd.z) + Math.PI;
+    e.setValue(MembraneSim, 'yaw', yaw);
+    if (this.sceneId === SceneId.sheet) {
+      const s = e.getValue(MembraneSim, 'sigmaM') as number;
+      this.euler.set(this.tilt, yaw, 0, 'YXZ');
+      this.q.setFromEuler(this.euler);
+      this.v.set(this.sim.L[0] / 2, this.sim.L[1] / 2, 0).multiplyScalar(s).applyQuaternion(this.q);
+      o[0] = this.eye.x - this.v.x;
+      o[1] = Math.max(0.5, this.eye.y - SHEET_DROP) - this.v.y;
+      o[2] = this.eye.z - this.v.z;
+    } else {
+      o[0] = this.eye.x + this.fwd.x * PLACE_DIST;
+      o[1] = Math.max(0.6, this.eye.y - PLACE_DROP);
+      o[2] = this.eye.z + this.fwd.z * PLACE_DIST;
+    }
+    this.readPlacement(e);
+  }
+
+  /** The control panel (its grab handle) goes to the viewer's front-left, once per XR session start. */
+  private placePanel(): void {
+    const handle = this.world.getSceneObject('panel-handle');
+    if (!handle) return;
+    this.headPose();
+    // left = up × fwd
+    const lx = this.fwd.z, lz = -this.fwd.x;
+    handle.position.set(this.eye.x + this.fwd.x * 0.45 + lx * 0.38, this.eye.y - 0.55, this.eye.z + this.fwd.z * 0.45 + lz * 0.38);
+    handle.rotation.set(0, Math.atan2(this.fwd.x, this.fwd.z) + Math.PI - 0.5, 0, 'YXZ');
+    this.panelPlaced = true;
   }
 
   private readParams(e: Entity): void {
@@ -142,60 +277,74 @@ export class MembraneSystem extends createSystem({
     const o = e.getVectorView(MembraneSim, 'origin');
     this.origin.set(o[0], o[1], o[2]);
     this.yaw = e.getValue(MembraneSim, 'yaw') as number;
-    this.cosY = Math.cos(this.yaw);
-    this.sinY = Math.sin(this.yaw);
     this.sigmaM = Math.max(0.01, e.getValue(MembraneSim, 'sigmaM') as number);
+    this.euler.set(this.tilt, this.yaw, 0, 'YXZ');
+    this.frameQ.setFromEuler(this.euler);
+    this.frameQInv.copy(this.frameQ).invert();
     const fr = this.view.frame;
     fr.position.copy(this.origin);
-    fr.rotation.set(0, this.yaw, 0);
+    fr.quaternion.copy(this.frameQ);
     fr.scale.setScalar(this.sigmaM);
-    this.qYawInv.setFromAxisAngle(this.yAxis, -this.yaw);
   }
 
-  /** Level, in front of the viewer, local +z (the patch normal) facing them. */
-  private recenter(e: Entity): void {
-    const head = this.player.head;
-    head.updateWorldMatrix(true, false);
-    head.getWorldPosition(this.eye);
-    head.getWorldQuaternion(this.q);
-    this.v.set(0, 0, -1).applyQuaternion(this.q);
-    this.v.y = 0;
-    if (this.v.lengthSq() < 1e-6) this.v.set(0, 0, -1);
-    this.v.normalize();
-    const o = e.getVectorView(MembraneSim, 'origin');
-    o[0] = this.eye.x + this.v.x * PLACE_DIST;
-    o[1] = Math.max(0.6, this.eye.y - PLACE_DROP);
-    o[2] = this.eye.z + this.v.z * PLACE_DIST;
-    const yaw = Math.atan2(this.v.x, this.v.z) + Math.PI;
-    e.setValue(MembraneSim, 'yaw', yaw);
-    this.readPlacement(e);
-    this.placePanel();
+  // ----------------------------------------------------------------- room
+
+  private refreshPlanes(): void {
+    this.headPose();
+    const out: Plane[] = [];
+    for (const pe of this.queries.planes.entities) {
+      const obj = pe.object3D;
+      const xp = pe.getValue(XRPlane, '_plane') as unknown as { polygon: { x: number; y: number; z: number }[] } | undefined;
+      if (!obj || !xp) continue;
+      obj.visible = false;
+      const p = planeFromXR(obj, xp, this.eye);
+      if (p) out.push(p);
+    }
+    this.realPlanes = out.length;
+    if (!out.some((p) => p.n[1] > 0.9 && p.c[1] < 0.3)) {
+      out.push({ c: [this.eye.x, 0, this.eye.z], n: [0, 1, 0], u: [1, 0, 0], halfU: 20, halfV: 20 });
+    }
+    this.worldPlanes = out.slice(0, MAX_PLANES - 6);
   }
 
-  private placePanel(): void {
-    const panel = this.world.getSceneObject('control-panel');
-    if (!panel) return;
-    this.v.copy(PANEL_OFFSET).applyAxisAngle(this.yAxis, this.yaw).add(this.origin);
-    panel.position.copy(this.v);
-    // face the viewer (the frame's +z), turned a little towards the centre
-    panel.rotation.set(-0.15, this.yaw + 0.35, 0, 'YXZ');
+  private planesToLocal(): void {
+    const list = this.sceneId === SceneId.assembly && this.realPlanes === 0 ? this.worldPlanes.concat(this.boxPlanes) : this.worldPlanes;
+    const inv = 1 / this.sigmaM;
+    let k = 0;
+    for (const w of list) {
+      if (k >= MAX_PLANES) break;
+      const l = this.localPlanes[k++];
+      this.v.set(w.c[0] - this.origin.x, w.c[1] - this.origin.y, w.c[2] - this.origin.z).applyQuaternion(this.frameQInv).multiplyScalar(inv);
+      l.c[0] = this.v.x; l.c[1] = this.v.y; l.c[2] = this.v.z;
+      this.v.set(w.n[0], w.n[1], w.n[2]).applyQuaternion(this.frameQInv);
+      l.n[0] = this.v.x; l.n[1] = this.v.y; l.n[2] = this.v.z;
+      this.v.set(w.u[0], w.u[1], w.u[2]).applyQuaternion(this.frameQInv);
+      l.u[0] = this.v.x; l.u[1] = this.v.y; l.u[2] = this.v.z;
+      l.halfU = w.halfU * inv;
+      l.halfV = w.halfV * inv;
+    }
+    this.nLocalPlanes = k;
   }
 
-  // --------------------------------------------------------------- frames
+  // ---------------------------------------------------------------- hands
 
   private toLocalP(x: number, y: number, z: number, out: Float64Array | Vector3, o = 0): void {
     this.toLocalV(x - this.origin.x, y - this.origin.y, z - this.origin.z, out, o);
   }
 
   private toLocalV(x: number, y: number, z: number, out: Float64Array | Vector3, o = 0): void {
-    const inv = 1 / this.sigmaM;
-    const lx = (this.cosY * x - this.sinY * z) * inv;
-    const ly = y * inv;
-    const lz = (this.sinY * x + this.cosY * z) * inv;
-    if (out instanceof Vector3) out.set(lx, ly, lz);
+    this.v2.set(x, y, z).applyQuaternion(this.frameQInv).multiplyScalar(1 / this.sigmaM);
+    if (out instanceof Vector3) out.copy(this.v2);
     else {
-      out[o] = lx; out[o + 1] = ly; out[o + 2] = lz;
+      out[o] = this.v2.x; out[o + 1] = this.v2.y; out[o + 2] = this.v2.z;
     }
+  }
+
+  /** Minimum image along a periodic axis of the sim. */
+  private mi(d: number, a: number): number {
+    if (!this.sim.periodic[a]) return d;
+    const L = this.sim.L[a];
+    return d - L * Math.round(d / L);
   }
 
   private readHands(dtReal: number): void {
@@ -230,7 +379,7 @@ export class MembraneSystem extends createSystem({
         this.toLocalV(h.vel[3 * j], h.vel[3 * j + 1], h.vel[3 * j + 2], this.hVel[k], 3 * j);
       }
       this.toLocalP(h.pinch[0], h.pinch[1], h.pinch[2], this.pCur[k]);
-      this.qLocal[k].copy(this.qYawInv).multiply(h.quat);
+      this.qLocal[k].copy(this.frameQInv).multiply(h.quat);
       if (!this.hHad[k] || !h.tracked) {
         prev.set(cur);
         this.pPrev[k].copy(this.pCur[k]);
@@ -250,18 +399,18 @@ export class MembraneSystem extends createSystem({
         const p = this.pCur[k];
         const reach = this.radius + GRAB_SLACK_M / this.sigmaM;
         let best = -1, bd = reach * reach;
+        let bx = 0, by = 0, bz = 0;
         for (let i = 0; i < sim.n; i++) {
           if (this.grabs[1 - k]?.bead === i) continue;
-          const dx = sim.pos[3 * i] - p.x, dy = sim.pos[3 * i + 1] - p.y, dz = sim.pos[3 * i + 2] - p.z;
+          const dx = this.mi(sim.pos[3 * i] - p.x, 0), dy = this.mi(sim.pos[3 * i + 1] - p.y, 1), dz = this.mi(sim.pos[3 * i + 2] - p.z, 2);
           const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 < bd) {
-            bd = d2;
-            best = i;
+            bd = d2; best = i; bx = dx; by = dy; bz = dz;
           }
         }
         if (best >= 0) {
           this.q.copy(this.qLocal[k]).invert();
-          const off = new Vector3(sim.pos[3 * best] - p.x, sim.pos[3 * best + 1] - p.y, sim.pos[3 * best + 2] - p.z).applyQuaternion(this.q);
+          const off = new Vector3(bx, by, bz).applyQuaternion(this.q);
           const dirH = new Vector3(sim.dir[3 * best], sim.dir[3 * best + 1], sim.dir[3 * best + 2]).applyQuaternion(this.q);
           this.grabs[k] = { bead: best, off, dirH };
         }
@@ -270,7 +419,7 @@ export class MembraneSystem extends createSystem({
     }
   }
 
-  /** Hand colliders and grab springs, called by the sim after pair forces at each sub-step. */
+  /** Hand colliders, grab springs and room walls; called by the sim after pair forces at each sub-step. */
   private applyExternal(sim: Sim, frac: number): void {
     const { pos, vel, frc, dir, omg, trq, n } = sim;
     const R = this.radius;
@@ -289,7 +438,8 @@ export class MembraneSystem extends createSystem({
         const reach = R + hr[j];
         const ux = hv[3 * j] * this.velScale, uy = hv[3 * j + 1] * this.velScale, uz = hv[3 * j + 2] * this.velScale;
         for (let i = 0; i < n; i++) {
-          const dx = pos[3 * i] - cx, dy = pos[3 * i + 1] - cy, dz = pos[3 * i + 2] - cz;
+          const dx = this.mi(pos[3 * i] - cx, 0), dy = this.mi(pos[3 * i + 1] - cy, 1), dz = this.mi(pos[3 * i + 2] - cz, 2);
+          if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
           const d2 = dx * dx + dy * dy + dz * dz;
           if (d2 >= reach * reach || d2 < 1e-12) continue;
           const d = Math.sqrt(d2);
@@ -316,28 +466,45 @@ export class MembraneSystem extends createSystem({
       this.v2.lerpVectors(this.pPrev[k], this.pCur[k], frac);
       this.target.add(this.v2);
       const pv = this.v.subVectors(this.pCur[k], this.pPrev[k]).multiplyScalar(1 / this.tauPerFrame);
-      for (let a = 0; a < 3; a++) {
-        const t = a === 0 ? this.target.x : a === 1 ? this.target.y : this.target.z;
-        const u = a === 0 ? pv.x : a === 1 ? pv.y : pv.z;
-        frc[3 * i + a] += KG * (t - pos[3 * i + a]) - CG * (vel[3 * i + a] - u);
-      }
+      const ex = this.mi(this.target.x - pos[3 * i], 0), ey = this.mi(this.target.y - pos[3 * i + 1], 1), ez = this.mi(this.target.z - pos[3 * i + 2], 2);
+      frc[3 * i] += KG * ex - CG * (vel[3 * i] - pv.x);
+      frc[3 * i + 1] += KG * ey - CG * (vel[3 * i + 1] - pv.y);
+      frc[3 * i + 2] += KG * ez - CG * (vel[3 * i + 2] - pv.z);
       this.tdir.copy(g.dirH).applyQuaternion(q);
       const nx = dir[3 * i], ny = dir[3 * i + 1], nz = dir[3 * i + 2];
-      // τ = K n × n_target − C ω
       trq[3 * i] += KR * (ny * this.tdir.z - nz * this.tdir.y) - CR * omg[3 * i];
       trq[3 * i + 1] += KR * (nz * this.tdir.x - nx * this.tdir.z) - CR * omg[3 * i + 1];
       trq[3 * i + 2] += KR * (nx * this.tdir.y - ny * this.tdir.x) - CR * omg[3 * i + 2];
       this.tint[i] = 1;
     }
+    // --- room walls: push out and reflect the normal velocity
+    if (this.wallsOn) {
+      for (let p = 0; p < this.nLocalPlanes; p++) {
+        const pl = this.localPlanes[p];
+        const [pnx, pny, pnz] = pl.n, [pux, puy, puz] = pl.u;
+        const wx = pny * puz - pnz * puy, wy = pnz * pux - pnx * puz, wz = pnx * puy - pny * pux;
+        for (let i = 0; i < n; i++) {
+          const rx = pos[3 * i] - pl.c[0], ry = pos[3 * i + 1] - pl.c[1], rz = pos[3 * i + 2] - pl.c[2];
+          const d = rx * pnx + ry * pny + rz * pnz;
+          if (d >= R || d < -3) continue;
+          if (Math.abs(rx * pux + ry * puy + rz * puz) > pl.halfU || Math.abs(rx * wx + ry * wy + rz * wz) > pl.halfV) continue;
+          const push = R - d;
+          pos[3 * i] += push * pnx; pos[3 * i + 1] += push * pny; pos[3 * i + 2] += push * pnz;
+          const vn = vel[3 * i] * pnx + vel[3 * i + 1] * pny + vel[3 * i + 2] * pnz;
+          if (vn < 0) {
+            vel[3 * i] -= 1.8 * vn * pnx; vel[3 * i + 1] -= 1.8 * vn * pny; vel[3 * i + 2] -= 1.8 * vn * pnz;
+          }
+        }
+      }
+    }
   }
 
-  /** Simulated τ per rendered frame (per-frame displacement in σ ÷ this = σ/τ). */
-  private tauPerFrame = 1;
+  // --------------------------------------------------------------- update
 
   update(delta: number): void {
     if (!this.entity) for (const q of this.queries.sims.entities) this.entity = q;
     const e = this.entity;
-    if (!e || this.building) return;
+    if (!e) return;
     if (e.getValue(MembraneSim, 'resetCount') !== this.seen.reset || e.getValue(MembraneSim, 'scene') !== this.seen.scene) {
       this.rebuild(e);
     }
@@ -347,22 +514,28 @@ export class MembraneSystem extends createSystem({
 
     const vis = this.world.visibilityState.peek();
     const immersive = vis !== VisibilityState.NonImmersive;
-    if (immersive && !this.wasImmersive) this.recenterIn = 20;
+    if (immersive && !this.wasImmersive) this.xrSettleIn = 40; // head pose and room planes arrive late
     this.wasImmersive = immersive;
+    if (immersive && this.frameNo % 36 === 0) this.refreshPlanes();
+    if (this.xrSettleIn > 0 && --this.xrSettleIn === 0) {
+      this.refreshPlanes();
+      if (!this.panelPlaced) this.placePanel();
+      if (this.sceneId === SceneId.assembly) this.rebuild(e);
+      else this.place(e);
+    }
     const rc = e.getValue(MembraneSim, 'recenterCount') as number;
     if (rc !== this.seen.recenter) {
       this.seen.recenter = rc;
-      this.recenterIn = 1;
+      if (this.sceneId === SceneId.assembly) this.rebuild(e);
+      else this.place(e);
     }
     this.readPlacement(e);
-    if (this.recenterIn > 0 && --this.recenterIn === 0) this.recenter(e);
-    if (this.frameNo === 1) this.placePanel();
+    this.planesToLocal();
 
     this.readParams(e);
     const sim = this.sim;
     const steps = Math.max(1, e.getValue(MembraneSim, 'stepsPerFrame') as number);
     const running = (e.getValue(MembraneSim, 'running') as boolean) && vis !== VisibilityState.VisibleBlurred;
-    // m/s → σ/τ: (1/σ_m) m→σ, and real seconds → τ via the sim rate
     const simRate = (steps * sim.dt) / dtReal; // τ per real second
     this.velScale = 1 / (this.sigmaM * simRate);
     this.tauPerFrame = steps * sim.dt;
@@ -380,14 +553,16 @@ export class MembraneSystem extends createSystem({
     }
     const ms = performance.now() - t0;
 
-    this.view.update(sim.n, sim.pos, sim.dir, this.radius, this.tint);
+    this.view.update(sim.n, sim.pos, sim.dir, this.radius, this.tint, this.images);
 
     if (this.frameNo % 15 === 0) {
       const n = Math.max(1, sim.n);
-      e.setValue(MembraneSim, 'statPE', (sim.eIso + sim.eTilt + sim.eSplay) / n);
-      e.setValue(MembraneSim, 'statIso', sim.eIso / n);
-      e.setValue(MembraneSim, 'statTilt', sim.eTilt / n);
-      e.setValue(MembraneSim, 'statSplay', sim.eSplay / n);
+      if (running) {
+        e.setValue(MembraneSim, 'statPE', (sim.eIso + sim.eTilt + sim.eSplay) / n);
+        e.setValue(MembraneSim, 'statIso', sim.eIso / n);
+        e.setValue(MembraneSim, 'statTilt', sim.eTilt / n);
+        e.setValue(MembraneSim, 'statSplay', sim.eSplay / n);
+      }
       let ke = 0;
       for (let k = 0; k < 3 * sim.n; k++) ke += sim.vel[k] * sim.vel[k];
       e.setValue(MembraneSim, 'statKT', (sim.mass * ke) / (3 * n));
@@ -395,10 +570,10 @@ export class MembraneSystem extends createSystem({
       e.setValue(MembraneSim, 'statFps', this.fps);
       e.setValue(MembraneSim, 'statStepMs', ms);
       const hs = this.hands.hands.map((h, k) => `${SIDES[k]}:${h.tracked ? (h.isController ? 'ctrl' : 'hand') : '-'}${h.pinching ? '+pinch' : ''}`);
-      e.setValue(MembraneSim, 'statHands', hs.join(' '));
+      e.setValue(MembraneSim, 'statHands', `${hs.join(' ')} | room ${this.realPlanes ? `${this.realPlanes} planes` : 'no scan'}`);
       let cx = 0, cy = 0, cz = 0;
       for (let i = 0; i < sim.n; i++) { cx += sim.pos[3 * i]; cy += sim.pos[3 * i + 1]; cz += sim.pos[3 * i + 2]; }
-      this.v.set(cx / n, cy / n, cz / n).multiplyScalar(this.sigmaM).applyAxisAngle(this.yAxis, this.yaw).add(this.origin);
+      this.v.set(cx / n, cy / n, cz / n).multiplyScalar(this.sigmaM).applyQuaternion(this.frameQ).add(this.origin);
       const cv = e.getVectorView(MembraneSim, 'statCentroid');
       cv[0] = this.v.x; cv[1] = this.v.y; cv[2] = this.v.z;
       e.setValue(MembraneSim, 'statGrabbed', this.grabs.map((g) => (g ? g.bead : -1)).join(','));

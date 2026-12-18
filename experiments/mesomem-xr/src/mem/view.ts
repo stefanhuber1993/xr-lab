@@ -13,6 +13,9 @@ import {
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  Mesh,
+  BackSide,
+  SphereGeometry,
   Quaternion,
   ShaderMaterial,
   Vector3,
@@ -51,6 +54,8 @@ uniform vec3 uPole;
 uniform vec3 uEquator;
 uniform vec3 uWhite;
 uniform vec3 uSun;
+uniform vec3 uFog;
+uniform vec3 uFogColor;
 varying vec3 vObjN;
 varying vec3 vWorldN;
 varying vec3 vWorldPos;
@@ -106,6 +111,10 @@ void main() {
   col += vTint * (0.25 + 0.75 * smoothstep(0.6, 0.88, rr)) * vec3(0.35, 0.28, 0.08) * (1.0 - smoothstep(OUTLINE_EDGE - aa, OUTLINE_EDGE + aa, rr));
   col = mix(col, aces(col * EXPOSURE), TONEMAP_MIX);
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  if (uFog.z > 0.5) {
+    float dist = length(cameraPosition - vWorldPos);
+    col = mix(col, uFogColor, smoothstep(uFog.x, uFog.y, dist));
+  }
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -117,13 +126,53 @@ function lin(r: number, g: number, b: number): Color {
 /** Sun direction in the membrane frame (toward the light). */
 const SUN_LOCAL = new Vector3(0.45, -0.5, 0.75).normalize();
 
+/** One instanced sphere layer (own geometry, so its per-instance tint attribute is its own). */
+class Layer {
+  mesh: InstancedMesh | null = null;
+  tint: InstancedBufferAttribute | null = null;
+  geometry: IcosahedronGeometry;
+  capacity = 0;
+  constructor(private readonly parent: Group, private readonly material: ShaderMaterial, public detail: number, private readonly name: string) {
+    this.geometry = new IcosahedronGeometry(1, detail);
+  }
+  setDetail(d: number): void {
+    if (d === this.detail) return;
+    this.detail = d;
+    this.drop();
+    this.geometry.dispose();
+    this.geometry = new IcosahedronGeometry(1, d);
+  }
+  private drop(): void {
+    if (this.mesh) {
+      this.parent.remove(this.mesh);
+      this.mesh.dispose();
+      this.mesh = null;
+      this.capacity = 0;
+    }
+  }
+  ensure(count: number): InstancedMesh {
+    if (!this.mesh || count > this.capacity) {
+      this.drop();
+      this.capacity = Math.max(count, 8);
+      const mesh = new InstancedMesh(this.geometry, this.material, this.capacity);
+      mesh.name = this.name;
+      mesh.frustumCulled = false;
+      this.tint = new InstancedBufferAttribute(new Float32Array(this.capacity), 1);
+      this.geometry.setAttribute('aTint', this.tint);
+      this.mesh = mesh;
+      this.parent.add(mesh);
+    }
+    return this.mesh;
+  }
+}
+
 export class BeadView {
   readonly frame = new Group();
-  private mesh: InstancedMesh | null = null;
-  private tint: InstancedBufferAttribute | null = null;
+  /** Opaque backdrop for the "VR" sheet scene (hides passthrough). World space, not in `frame`. */
+  readonly dome: Mesh;
   private readonly material: ShaderMaterial;
-  private readonly geometry = new IcosahedronGeometry(1, 4);
-  private capacity = 0;
+  private readonly near: Layer;
+  private readonly far: Layer;
   private readonly m = new Matrix4();
   private readonly q = new Quaternion();
   private readonly up = new Vector3(0, 1, 0);
@@ -141,63 +190,77 @@ export class BeadView {
         uEquator: { value: lin(247, 225, 122) },
         uWhite: { value: lin(245, 246, 250) },
         uSun: { value: SUN_LOCAL.clone() },
+        uFog: { value: new Vector3(0, 1, 0) },
+        uFogColor: { value: new Color(0.07, 0.07, 0.094) },
       },
     });
+    this.near = new Layer(this.frame, this.material, 4, 'beads');
+    this.far = new Layer(this.frame, this.material, 1, 'bead-images');
+    this.dome = new Mesh(
+      new SphereGeometry(80, 32, 16),
+      new ShaderMaterial({
+        side: BackSide,
+        depthWrite: false,
+        vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+        fragmentShader: `varying vec3 vP; void main(){ float h = normalize(vP).y;
+          vec3 top = vec3(0.07,0.07,0.094); vec3 bot = vec3(0.13,0.14,0.19);
+          gl_FragColor = vec4(mix(bot, top, smoothstep(-0.4, 0.5, h)), 1.0); }`,
+      }),
+    );
+    this.dome.name = 'vr-dome';
+    this.dome.renderOrder = -10;
+    this.dome.frustumCulled = false;
+    this.dome.visible = false;
   }
 
-  /** Ensure room for `count` instances (σ-units geometry radius 1, scaled per instance). */
-  setCapacity(count: number): void {
-    if (this.mesh && count <= this.capacity) {
-      this.mesh.count = count;
-      return;
-    }
-    if (this.mesh) {
-      this.frame.remove(this.mesh);
-      this.mesh.dispose();
-    }
-    this.capacity = Math.max(count, 8);
-    const mesh = new InstancedMesh(this.geometry, this.material, this.capacity);
-    mesh.name = 'beads';
-    mesh.frustumCulled = false;
-    this.tint = new InstancedBufferAttribute(new Float32Array(this.capacity), 1);
-    this.geometry.setAttribute('aTint', this.tint);
-    mesh.count = count;
-    this.mesh = mesh;
-    this.frame.add(mesh);
+  /** Sphere tessellation of the main copy (images always use the coarse one). */
+  setDetail(d: number): void {
+    this.near.setDetail(d);
+  }
+
+  /** Distance fog towards the backdrop colour (metres); near ≥ far switches it off. */
+  setFog(on: boolean, near = 2, far = 9): void {
+    (this.material.uniforms.uFog.value as Vector3).set(near, far, on ? 1 : 0);
   }
 
   /**
-   * Write instances from sim arrays. `images` is a list of σ-unit offsets
-   * (periodic copies); [0,0,0] alone for a non-periodic scene.
+   * Write instances from sim arrays. `images` lists σ-unit offsets; the first
+   * must be [0,0,0] (the real cell, drawn fine), the rest are periodic copies.
    */
-  update(
-    n: number,
-    pos: Float64Array,
-    dir: Float64Array,
-    radius: number,
-    tint: Float32Array,
-    images: Float32Array = ZERO,
-  ): void {
+  update(n: number, pos: Float64Array, dir: Float64Array, radius: number, tint: Float32Array, images: Float32Array = ZERO): void {
     (this.material.uniforms.uSun.value as Vector3).copy(SUN_LOCAL).applyQuaternion(this.frame.quaternion);
     const nImg = images.length / 3;
-    this.setCapacity(n * nImg);
-    const mesh = this.mesh!;
-    const t = this.tint!.array as Float32Array;
+    const near = this.near.ensure(n);
+    const far = nImg > 1 ? this.far.ensure(n * (nImg - 1)) : null;
+    const tn = this.near.tint!.array as Float32Array;
+    const tf = far ? (this.far.tint!.array as Float32Array) : null;
     this.s.setScalar(radius);
     let k = 0;
     for (let i = 0; i < n; i++) {
       this.d.set(dir[3 * i], dir[3 * i + 1], dir[3 * i + 2]);
       this.q.setFromUnitVectors(this.up, this.d);
-      for (let im = 0; im < nImg; im++, k++) {
-        this.p.set(pos[3 * i] + images[3 * im], pos[3 * i + 1] + images[3 * im + 1], pos[3 * i + 2] + images[3 * im + 2]);
-        this.m.compose(this.p, this.q, this.s);
-        mesh.setMatrixAt(k, this.m);
-        t[k] = tint[i];
+      this.p.set(pos[3 * i] + images[0], pos[3 * i + 1] + images[1], pos[3 * i + 2] + images[2]);
+      this.m.compose(this.p, this.q, this.s);
+      near.setMatrixAt(i, this.m);
+      tn[i] = tint[i];
+      if (far && tf) {
+        for (let im = 1; im < nImg; im++, k++) {
+          this.p.set(pos[3 * i] + images[3 * im], pos[3 * i + 1] + images[3 * im + 1], pos[3 * i + 2] + images[3 * im + 2]);
+          this.m.compose(this.p, this.q, this.s);
+          far.setMatrixAt(k, this.m);
+          tf[k] = tint[i];
+        }
       }
     }
-    mesh.count = k;
-    mesh.instanceMatrix.needsUpdate = true;
-    this.tint!.needsUpdate = true;
+    near.count = n;
+    near.instanceMatrix.needsUpdate = true;
+    this.near.tint!.needsUpdate = true;
+    if (far) {
+      far.count = k;
+      far.visible = true;
+      far.instanceMatrix.needsUpdate = true;
+      this.far.tint!.needsUpdate = true;
+    } else if (this.far.mesh) this.far.mesh.visible = false;
   }
 }
 

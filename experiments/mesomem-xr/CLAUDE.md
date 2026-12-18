@@ -7,8 +7,8 @@ Experiment-specific notes for Claude. Lab-wide rules are in the root CLAUDE.md.
 An AR replica of the user's lammps-live MesoMem demos (https://github.com/stefanhuber1993/lammps-live):
 - MesoMem beads (Sillano, Marrink & Idema): one-particle-thick membrane, each bead with a director. Three pair terms: van der Waals (4-2 core + cos^2ζ attraction), tilt, splay, weighted by w(r); also c0 and splay_symmetry.
 - Scene 1 "Patch 6+1" (done): 7 beads in a hex patch in front of you. Pinch a bead to move it and tilt its director with your wrist; open hands are soft colliders.
-- Scene 2 "Assembly" (todo): 1500 beads in a fully periodic box that self-assemble; periodic images drawn faded around it so it looks infinite.
-- Scene 3 "Sheet" (todo): a periodic hex sheet at waist height, tiled to the horizon; opaque VR-like backdrop inside the AR session (render an opaque dome) instead of a separate VR app.
+- Scene 2 "Assembly" (first version): 1500 beads fill the room box (scanned planes, else 3×2.4×3 m around you) as a gas; σ is chosen so the density matches the repo box (1500 in 20³ σ³), clamped to 7–20 cm. Room planes are the walls (the user changed the plan from periodic to room-bounded).
+- Scene 3 "Sheet" (first version): 24×24 hex sheet (a = 0.8), periodic in x,y, at waist height centred on you, drawn with 5×5 periodic copies (coarse spheres) and distance fog; an opaque dark dome hides the passthrough ("VR" inside the AR session). Hands and grabs use the minimum image, so you can touch any copy.
 - UI panel (UIKitML): scenes, play/pause, reset, recenter, −/+ rows for kT, k_tilt, k_splay, ζ, c0, steps/frame, live energy read-out.
 
 ## Architecture (src/mem/)
@@ -22,6 +22,12 @@ An AR replica of the user's lammps-live MesoMem demos (https://github.com/stefan
 - `tools/check-ff.ts` Node harness: finite-difference force/torque check, NVE drift, patch stability. Run: `node_modules/.bin/esbuild experiments/mesomem-xr/tools/check-ff.ts --bundle --platform=node --outfile=/tmp/x.js && node /tmp/x.js`.
 
 ## Decisions and findings
+
+- Room walls: copied event-horizon's `room.ts` (XRPlane → one-sided finite rectangles, refreshed every 36 frames). Beads are pushed out and their normal velocity reflected (restitution 0.8). Without a scan only the floor, except in Assembly, where the fill box itself becomes the walls. Not used in the sheet.
+- Frame is world = origin + Ry(yaw)·Rx(tilt)·σ·local (tilt −90° for the sheet).
+- The panel is the child of a yellow grab bar (`panel-handle`, OneHandGrabbable + DistanceGrabbable). It is placed once when XR starts (front-left, low) and never moved by scene changes (user request).
+- CPU cost: 1500 beads ≈ 2.2 ms/step on the Mac (Node), sheet 576 beads ≈ 1.3 ms/step; Assembly defaults to 2 steps/frame. PE/bead goes −2.3 → −2.6 in 300 τ (tools/bench.ts). WebGPU would be the next speed-up.
+- Assembly / Sheet / walls / grab handle typecheck but were never run in the emulator (Mac overloaded; user asked to skip checks).
 
 - Forces and torques match finite differences to 1e-9; NVE drift 6e-4 over 100 τ (dt 0.005). The 7-bead patch holds at kT ≤ 0.1, evaporates at 0.3.
 - Drawn bead diameter is 1σ (repo particle_radius 0.5). The repo's patch "bead_diameter 2" is only for the rotational inertia I = 0.4 (kept). The user rejected 2σ-drawn beads and the first home-made colouring; the shader now copies the repo (blue poles 122,165,217; yellow equator 247,225,122, band |cos| < 0.30; white dot cos > 0.954; sky + sun + Blinn + fresnel + curvature AO + half ACES). The repo's SSAO, contact shadows and depth-edge outline are screen-space passes; the outline is approximated as a dark ring at r/R > 0.9.
