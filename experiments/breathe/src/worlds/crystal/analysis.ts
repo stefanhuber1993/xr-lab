@@ -2,12 +2,12 @@
  * CPU analysis of the read-back state (every ~0.5 s) and the sound logic.
  * Pure TS: the harness runs exactly this code.
  *
- * out[i*4+3] = bonds + speedFrac, bonds = solid-like q6 bonds (0..12),
- * speedFrac = min(v²/V2_SCALE, 0.99).
+ * out[i*4+3] = cls·16 + bonds + speedFrac (cls: CLS in params.ts, bonds = solid-like
+ * q6 bonds 0..12, speedFrac = min(v²/V2_SCALE, 0.99)).
  */
 import type { SonicEvent } from '../../audio/types.js';
 import type { BreathPhase } from '../../breath/types.js';
-import { CENTER_Y, SIGMA_M, SIM, V2_SCALE } from './params.js';
+import { CENTER_Y, SIGMA_M, V2_SCALE } from './params.js';
 
 export interface CrystalStats {
   solid: number;
@@ -22,6 +22,8 @@ export interface CrystalStats {
   hotIdx: number;
   /** RMS radius of all atoms (reduced). */
   rg: number;
+  /** Class counts (CLS order: gas, liquid, other solid, fcc, hcp). */
+  cls: Int32Array;
 }
 
 const LINK = 1.45; // σ: two solid atoms closer than this are in the same cluster
@@ -34,7 +36,7 @@ export class Analyzer {
   private readonly solidIdx: Int32Array;
   private readonly head = new Int32Array(G * G * G);
   private readonly next: Int32Array;
-  readonly stats: CrystalStats = { solid: 0, largest: 0, cx: 0, cy: 0, cz: 0, kinT: 0, hot: 0, hotIdx: -1, rg: 0 };
+  readonly stats: CrystalStats = { solid: 0, largest: 0, cx: 0, cy: 0, cz: 0, kinT: 0, hot: 0, hotIdx: -1, rg: 0, cls: new Int32Array(5) };
 
   constructor(n: number) {
     this.parent = new Int32Array(n);
@@ -59,17 +61,20 @@ export class Analyzer {
     const st = this.stats;
     let ns = 0, v2sum = 0, hot = 0, r2sum = 0;
     st.hotIdx = -1;
+    st.cls.fill(0);
     this.head.fill(-1);
     for (let i = 0; i < n; i++) {
       const o = i * 4, w = out[o + 3];
-      const bonds = Math.floor(w), v2 = (w - bonds) * V2_SCALE;
+      const cls = Math.floor(w / 16), rem = w - cls * 16;
+      const bonds = Math.floor(rem), v2 = (rem - bonds) * V2_SCALE;
+      st.cls[cls]++;
       v2sum += v2;
       r2sum += out[o] * out[o] + out[o + 1] * out[o + 1] + out[o + 2] * out[o + 2];
       if (bonds < 2 && v2 > 2.2) {
         hot++;
         if (rnd() * hot < 1) st.hotIdx = i; // reservoir sample
       }
-      if (bonds >= SIM.solidBonds) {
+      if (cls >= 2) {
         const k = ns++;
         this.solidIdx[k] = i;
         this.parent[k] = k; this.size[k] = 1;
@@ -141,7 +146,11 @@ export class SoundLogic {
   private meltFired = false;
   private lastPhase: BreathPhase = 'hold';
   private readonly ev: SonicEvent = { type: '', intensity: 0, position: { x: 0, y: 0, z: 0 }, degree: 0 };
-  counts: Record<string, number> = { nucleate: 0, grow: 0, melt: 0, collide: 0 };
+  private prevHot = 0;
+  private evapCool = 0;
+  /** Increments on nucleate/grow: the world starts a "snap" light ripple along the bonds. */
+  snaps = 0;
+  counts: Record<string, number> = { nucleate: 0, grow: 0, melt: 0, collide: 0, evaporate: 0 };
 
   tick(st: CrystalStats, phase: BreathPhase, n: number, out: Float32Array, rnd: () => number, emit: (e: SonicEvent) => void): void {
     const ev = this.ev, pos = ev.position!;
@@ -151,6 +160,7 @@ export class SoundLogic {
       this.nucleated = true;
       this.level = 0;
       this.fire('nucleate', 0.7, 4, emit);
+      this.snaps++;
     } else if (this.nucleated && L < 10) {
       this.nucleated = false;
       this.level = -1;
@@ -161,6 +171,7 @@ export class SoundLogic {
         this.level = lv;
         const frac = Math.min(L / n, 1);
         this.fire('grow', 0.35 + 0.5 * frac, Math.max(0, 9 - Math.round(lv * 0.6)), emit);
+        this.snaps++;
       } else if (lv < this.level - 1) {
         this.level = lv + 1;
       }
@@ -176,6 +187,14 @@ export class SoundLogic {
       const loss = 1 - st.solid / this.peakSolid;
       this.fire('melt', Math.min(0.3 + loss * 4, 1), 2, emit);
     }
+    // Evaporate: a burst of new gas atoms (top of an inhale).
+    this.evapCool -= 0.5;
+    if (st.hot - this.prevHot > 0.025 * n && this.evapCool <= 0) {
+      this.evapCool = 3;
+      pos.x = 0; pos.y = CENTER_Y + 0.4; pos.z = 0;
+      this.fire('evaporate', Math.min(0.3 + ((st.hot - this.prevHot) / n) * 8, 1), 3, emit);
+    }
+    this.prevHot = st.hot;
     // Collide: gas plucks.
     const hotFrac = st.hot / Math.max(n, 1);
     if (st.hotIdx >= 0 && rnd() < Math.min(hotFrac * 1.5, 0.4)) {

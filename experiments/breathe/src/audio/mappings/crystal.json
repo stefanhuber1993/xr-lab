@@ -113,6 +113,17 @@
         2,
         4
       ]
+    },
+    "evaporate": {
+      "instrument": "swoosh",
+      "octave": 5,
+      "octaves": 1,
+      "gain": 0.07,
+      "curve": 1.4,
+      "maxPerSec": 0.4,
+      "spatial": true,
+      "quantise": false,
+      "release": 3
     }
   }
 }

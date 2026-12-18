@@ -77,3 +77,8 @@ fractal forest), light and music. 4 × 4 min, slow crossfades, fade to black.
   atoms could move 0.48 sigma/frame at the speed cap (list skin covers 0.2) ->
   missed pairs, overlaps, ejections. Fixed: vmax 3, list radius 3.0 sigma.
 - Free-hand tracking alongside a controller was not picked up on the Quest.
+- Crystal round 4 (user wants the physics visible): solid/liquid/gas ladder from the
+  harness (solid <=0.55, melts 0.6-0.7, liquid 0.7-0.85, evaporation >0.85); fcc
+  (blue) vs hcp (violet) via q4/q6, liquid amber with diffusion trails, gas red;
+  opaque shaded beads 0.6 sigma (additive sprites washed into one blob), sigma drawn
+  7.2 cm, N 2048, 256-atom fcc seed held cold until 60 s. simMs ~3.6-3.9 in emulator.

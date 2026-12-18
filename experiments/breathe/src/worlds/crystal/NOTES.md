@@ -99,3 +99,61 @@ substeps slow sim time, so the crystal arrives later. Bench on the headset.
   ×0.12..0.57; nebula/sky ×0.55..1.45. Bonds glow most at the bottom of the exhale
   (×0.25 at the top → ×1.35 at the bottom). Each exhale sends a luminous wave outward
   through the cluster (radius 2σ → 22σ over the exhale's phaseProgress).
+
+## Round 4: the physics of the phases, made visible
+
+Phase ladder (harness MODE=ladder: a perfect fcc ball of 3000 atoms with the 0.1 central
+pull, heated in 30 τ steps at uniform T; counts at the end of each step):
+
+| T | solid | fcc | hcp | liquid | gas | D_core (σ²/τ) |
+|---|---|---|---|---|---|---|
+| 0.40 | 2758 | 2196 | 3 | 234 | 8 | 0.0004 |
+| 0.50 | 2347 | 2006 | 61 | 614 | 39 | 0.0003 |
+| 0.55 | 2011 | 1734 | 118 | 924 | 65 | 0.0004 |
+| 0.60 | 1026 | 904 | 91 | 1861 | 113 | 0.0007 |
+| 0.70 | 1 | 1 | 0 | 2797 | 202 | 0.026 |
+| 0.85 | 0 | 0 | 0 | 2575 | 425 | 0.041 |
+| 1.00 | 0 | 0 | 0 | 2306 | 694 | 0.061 |
+
+So: solid ≤ 0.55 (surface premelting from ~0.45), melting 0.60-0.70, liquid droplet
+0.7-0.85 (D ≈ 0.03-0.04: an atom wanders ~1σ in ~5 τ ≈ 1 s real time), evaporation
+grows from ~0.85. The leftover "solid" atoms at 0.40 are the surface layer (< 11 neighbours).
+q4 splits fcc (≥ 0.14) from hcp cleanly: the perfect fcc ball classifies 2196 fcc / 3 hcp.
+
+Temperature: T_i = tBase + heat·(0.15 + 0.55·smoothstep(3, 9, r) + 0.4·surf), heat =
+0.45·level^1.5. tBase: start 0.85 → floor 0.30 (quench: nucleation needs ~0.5 Tm), then
+the floor rises to 0.40 as the solid fraction goes 0.3 → 0.7 (anneal: domains grow, the
+breath's melting front stays at the surface). At the top of a breath the shell (r ≥ 9)
+sits at ~0.65-0.8 (liquid), the outermost atoms at ~1.0 (evaporation), the core ≤ 0.47.
+
+Classes (GPU, from time-averaged positions, α = 0.07 per frame ≈ 0.2 s): gas (≤ 3 nbrs,
+red-orange sparks), liquid (amber; the interface with 3-6 solid bonds glows brighter: the
+melting front), solid other (pale; surface/defects), fcc (ice blue), hcp (violet: stacking
+faults / hcp planes show up as violet sheets). Solid atoms are drawn at their averaged
+position (crisp lattice, uniform breath scale), others at the current one with a trail
+from the averaged position (diffusion = short wandering streaks, gas = long faint ones).
+Bonds only between solid-like neighbours, brightest at the bottom of the exhale; a
+"snap" ripple of light runs outward along them on every nucleate/grow event. The cluster
+group rotates once per ~9 min.
+
+Harness, breath run (N 3000, 6 bpm, from gas at 0.85; counts gas/liquid/solid/fcc/hcp,
+averaged at the top of the inhale vs the bottom of the exhale):
+- 90 s: nucleation, largest domain 1031. 120 s: one domain of 2531 atoms.
+- 150 s: top 170/1381/76/892/480, bottom 36/480/383/1171/932 (fcc:hcp 56:44).
+- 210 s after annealing: top 168/1354/83/1049/346, bottom 32/415/430/1425/698
+  (largest 2579 = 86 % of all atoms; fcc:hcp 67:33, the hcp fraction keeps falling).
+- Every breath: ~1100 solid atoms melt into the liquid shell and refreeze, ~140 boil
+  off as gas and condense again. 10 bpm (6 s period) behaves the same (fcc 1092 / hcp 864 at 210 s).
+
+## Round 4b: readable beads, deterministic crystal, cost
+
+- Drawn σ 7.2 cm, centre 2.2 m, N 2048 (cluster ≈ 1.1 m across). Wall 13σ plus a soft
+  floor at y = −9σ, so even gas at full breath expansion stays ≥ ~1.4 m from the eyes.
+- Atoms are opaque, depth-written, shaded sphere impostors (diameter 0.6σ: gaps show the
+  lattice); a faint additive glow only around liquid/gas atoms; bonds/trails additive lines.
+- Seed crystal: a 256-atom fcc ball at the centre, held ≤ 0.25 inside r < 5.5σ until 60 s,
+  released over 15 s. Harness (2048, 6 bpm): solid 525 at 15 s, 1285 at 30 s, bottom of
+  exhale 1587-1675 (≈ 80 %) from 45 s on, top of inhale ~1130-1190; stays after release.
+  Without the seed the 2048 cluster nucleated stochastically (often > 100 s).
+- Cost: N 3072 → 2048, substeps 10 → 8 (4.6 τ/s), q6/order every 2nd frame, adaptive
+  substeps back off when the readback round trip > 5 ms (min 4).

@@ -71,3 +71,43 @@ fn q6vec(e: vec3f) -> Q6 {
   return q;
 }
 `;
+
+// ---- q4 (fcc 0.191, hcp 0.097): separates fcc from hcp among solid atoms ----
+const RAW4: number[][] = [[3, 0, -30, 0, 35], [0, -60, 0, 140], [-60, 0, 420], [0, 840], [840]];
+export const Q4_COEF: number[][] = RAW4.map((c, m) => {
+  const K = m === 0 ? 1 : Math.sqrt((2 * fact(4 - m)) / fact(4 + m));
+  return c.map((v) => (v / 8) * K);
+});
+
+/** Add the 9 q4 components of unit vector (x, y, z) into acc[0..8]. */
+export function q4Add(x: number, y: number, z: number, acc: Float64Array): void {
+  let pr = 1, pi = 0;
+  for (let m = 0; m <= 4; m++) {
+    const c = Q4_COEF[m];
+    let d = 0;
+    for (let k = c.length - 1; k >= 0; k--) d = d * z + c[k];
+    if (m === 0) { acc[0] += d; continue; }
+    const nr = pr * x - pi * y, ni = pr * y + pi * x;
+    pr = nr; pi = ni;
+    acc[2 * m - 1] += d * pr;
+    acc[2 * m] += d * pi;
+  }
+}
+
+/** WGSL: `fn q4vec(e) -> Q4`, a = (c0, re1, im1, re2), b = (im2, re3, im3, re4), c = im4. */
+export const Q4_WGSL = /* wgsl */ `
+struct Q4 { a: vec4f, b: vec4f, c: f32 };
+fn q4vec(e: vec3f) -> Q4 {
+  let z = e.z;
+  ${Q4_COEF.map((c, m) => `let d${m} = ${horner(c)};`).join('\n  ')}
+  let p1 = e.xy;
+  let p2 = vec2f(p1.x * e.x - p1.y * e.y, p1.x * e.y + p1.y * e.x);
+  let p3 = vec2f(p2.x * e.x - p2.y * e.y, p2.x * e.y + p2.y * e.x);
+  let p4 = vec2f(p3.x * e.x - p3.y * e.y, p3.x * e.y + p3.y * e.x);
+  var q: Q4;
+  q.a = vec4f(d0, d1 * p1.x, d1 * p1.y, d2 * p2.x);
+  q.b = vec4f(d2 * p2.y, d3 * p3.x, d3 * p3.y, d4 * p4.x);
+  q.c = d4 * p4.y;
+  return q;
+}
+`;

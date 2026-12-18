@@ -16,15 +16,15 @@ import type { AudioMapping, SonicEvent } from '../../audio/types.js';
 import type { BreathFrame } from '../../breath/types.js';
 import type { ControllerState, HandsState, World, WorldContext, WorldStats } from '../world.js';
 import mapping from '../../audio/mappings/crystal.json';
-import { CENTER_Y, SIGMA_M, SIM, TEMP, TempController } from './params.js';
-import { CrystalCPU, initGas } from './sim-cpu.js';
+import { CENTER_Y, SEED, SIGMA_M, SIM, TEMP, TempController } from './params.js';
+import { CrystalCPU, initGas, placeSeed } from './sim-cpu.js';
 import { CrystalGPU, type GpuStepParams } from './gpu.js';
 import { Analyzer, SoundLogic } from './analysis.js';
 import { CrystalVisuals, Palette } from './visuals.js';
 
-const N_GPU = 3072;
+const N_GPU = 2048;
 const N_CPU = 384;
-const SUB_DEFAULT = 10;
+const SUB_DEFAULT = 8;
 const SUB_MIN = 4;
 const GAIN = 0.13; // 0.22 blew the dense core out to white
 
@@ -46,8 +46,11 @@ class CrystalWorld implements World {
   private readonly sound = new SoundLogic();
   private rnd!: () => number;
   private seen = 0;
-  private atomView: Float32Array | null = null;
-  private bondView: Float32Array | null = null;
+  private latestView: Float32Array | null = null;
+  private snapAge = 99;
+  private snapSeen = 0;
+  private snapX = 0; private snapY = 0; private snapZ = 0;
+  private rot = 0;
   private sub = SUB_DEFAULT;
   private busyFrames = 0;
   private frames = 0;
@@ -60,7 +63,7 @@ class CrystalWorld implements World {
   private wave = 0;
   private lastPhase = '';
   // controller / fast layer
-  private readonly sp: GpuStepParams = { tBase: 1, heat: 0, substeps: 1, jitter: 0, lx: 0, ly: 0, lz: 1000, lr: 3.5, lanceHeat: 0, lanceCool: 0, kick: 0 };
+  private readonly sp: GpuStepParams = { tBase: 1, heat: 0, substeps: 1, jitter: 0, lx: 0, ly: 0, lz: 1000, lr: 3.5, lanceHeat: 0, lanceCool: 0, kick: 0, seedR: SEED.r, seedT: SEED.t };
   private aim = 0; // 0..1 smoothed "ray passes the cluster"
   private lx = 0; private ly = 0; private lz = 0;
   private wasPinch = false;
@@ -79,6 +82,7 @@ class CrystalWorld implements World {
     this.n = ctx.gpu ? Math.round((N_GPU * q) / 64) * 64 : N_CPU;
     const pos = new Float32Array(this.n * 4), vel = new Float32Array(this.n * 4);
     initGas(pos, vel, this.n, SIM.wallR - 2, TEMP.start, this.rnd);
+    placeSeed(pos, vel, Math.min(SEED.n, this.n >> 3));
 
     if (ctx.gpu) {
       try {
@@ -94,16 +98,23 @@ class CrystalWorld implements World {
       this.n = N_CPU;
       this.cpu = new CrystalCPU(this.n, this.rnd);
       initGas(this.cpu.pos, this.cpu.vel, this.n, SIM.wallR - 2, TEMP.start, this.rnd);
-      this.render = new Float32Array(this.cpu.pos);
+      placeSeed(this.cpu.pos, this.cpu.vel, Math.min(SEED.n, this.n >> 3));
+      this.cpu.updateAvg();
+      this.render = new Float32Array(this.cpu.out);
     } else {
-      this.render = new Float32Array(pos);
+      // readback layout: [0,n) averaged atoms, [n,2n) bond partners (-1 = none), [2n,3n) current atoms
+      this.render = new Float32Array(this.n * 12);
+      this.render.set(pos, 0);
+      this.render.fill(-1, this.n * 4, this.n * 8);
+      this.render.set(pos, this.n * 8);
     }
     this.analyzer = new Analyzer(this.n);
 
     this.attr = new InterleavedBuffer(this.render, 4);
     this.vis = new CrystalVisuals(this.attr, this.n, SIGMA_M, CENTER_Y);
     this.vis.setVisible(false);
-    ctx.scene.add(this.vis.dome, this.vis.halo, this.vis.bonds, this.vis.atoms, this.vis.lance);
+    this.vis.setFrame(this.render);
+    ctx.scene.add(this.vis.dome, this.vis.halo, this.vis.cluster, this.vis.lance);
     this.pal.update(0);
   }
 
@@ -146,7 +157,9 @@ class CrystalWorld implements World {
       }
     }
     this.aim += (aimT - this.aim) * Math.min(dt * 4, 1);
-    sp.lx = this.lx; sp.ly = this.ly; sp.lz = c ? this.lz : 1000;
+    // the cluster group rotates slowly: lance spot into the rotating (simulation) frame
+    const cr = Math.cos(this.rot), sr = Math.sin(this.rot);
+    sp.lx = cr * this.lx - sr * this.lz; sp.ly = this.ly; sp.lz = c ? sr * this.lx + cr * this.lz : 1000;
     // lance cursor
     const l = this.vis.lance;
     l.visible = this.visibility > 0.002 && this.aim > 0.02;
@@ -158,7 +171,7 @@ class CrystalWorld implements World {
       heatish >= 0 ? 1.0 : 0.45, heatish >= 0 ? 0.5 : 0.8, heatish >= 0 ? 0.22 : 1.0);
     lm.uGain.value = GAIN * this.visibility * this.aim * (0.5 + 1.2 * Math.abs(heatish)) * 1.4;
     const lu = this.vis.atomMat.uniforms.uLance.value as number[];
-    lu[0] = this.lx; lu[1] = this.ly; lu[2] = this.lz; lu[3] = c ? Math.max(-1, Math.min(1, heatish * 1.2)) * this.aim : 0;
+    lu[0] = sp.lx; lu[1] = sp.ly; lu[2] = sp.lz; lu[3] = c ? Math.max(-1, Math.min(1, heatish * 1.2)) * this.aim : 0;
 
     // belly jitter: quick sparkle (heat on the surface) + twinkle, decays in ~1-2 s
     const j = Math.min(Math.max(h.bellyJitter, 0), 1);
@@ -187,6 +200,9 @@ class CrystalWorld implements World {
     this.controller(dt, h);
     const sp = this.sp;
     sp.tBase = this.temp.tBase; sp.heat = this.temp.heat;
+    // seed crystal held cold for the first minute, then released (radius shrinks to 0)
+    const sf = Math.min(Math.max((SEED.end + SEED.fade - t) / SEED.fade, 0), 1);
+    sp.seedR = SEED.r * sf; sp.seedT = SEED.t;
     sp.substeps = Math.max(1, Math.round(this.sub * simScale));
 
     if (this.gpu) {
@@ -195,19 +211,18 @@ class CrystalWorld implements World {
       const ring = this.gpu.ring;
       if (ring.version !== this.seen) {
         this.seen = ring.version;
-        this.atomView ??= new Float32Array(ring.latest, 0, this.n * 4);
-        this.bondView ??= new Float32Array(ring.latest, this.n * 16, this.n * 4);
-        this.render.set(this.atomView);
+        this.latestView ??= new Float32Array(ring.latest);
+        this.render.set(this.latestView);
         this.attr.needsUpdate = true;
-        this.vis.setBonds(this.bondView, this.n);
+        this.vis.setFrame(this.render);
       }
       // Adaptive substeps: back off when the GPU can't keep up.
       this.adaptT += dt;
       if (this.adaptT > 2) {
         const busy = this.busyFrames / Math.max(this.frames, 1);
         const rt = ring.lastMs; // submit -> mapped round trip
-        if (busy > 0.2 || rt > 28) this.sub = Math.max(SUB_MIN, this.sub - 1);
-        else if (busy < 0.03 && rt < 18 && this.sub < SUB_DEFAULT) this.sub++;
+        if (busy > 0.2 || rt > 5) this.sub = Math.max(SUB_MIN, this.sub - 1); // budget ≈ 4 ms
+        else if (busy < 0.03 && rt < 3.5 && this.sub < SUB_DEFAULT) this.sub++;
         this.adaptT = 0; this.busyFrames = 0; this.frames = 0;
       }
     } else if (this.cpu && simScale > 0) {
@@ -216,9 +231,10 @@ class CrystalWorld implements World {
       sp.kick = (kick * sp.substeps) / steps;
       for (let s = 0; s < steps; s++) this.cpu.step(sp);
       sp.kick = kick;
-      const p = this.cpu.pos, r = this.render;
-      for (let i = 0; i < this.n; i++) { r[i * 4] = p[i * 4]; r[i * 4 + 1] = p[i * 4 + 1]; r[i * 4 + 2] = p[i * 4 + 2]; }
+      this.cpu.updateAvg();
+      this.render.set(this.cpu.out);
       this.attr.needsUpdate = true;
+      this.vis.setFrame(this.render);
     }
 
     this.analyseT += dt;
@@ -229,7 +245,12 @@ class CrystalWorld implements World {
         this.render.set(this.cpu.out);
       }
       const st = this.analyzer.analyse(this.render, this.n, this.rnd);
+      this.temp.solidFrac = st.solid / this.n;
       this.sound.tick(st, b.phase, this.n, this.render, this.rnd, this.emit);
+      if (this.sound.snaps !== this.snapSeen) {
+        this.snapSeen = this.sound.snaps;
+        this.snapAge = 0; this.snapX = st.cx; this.snapY = st.cy; this.snapZ = st.cz;
+      }
       this.energy = Math.min(Math.max((st.kinT - 0.3) / 1.0, 0), 1) * 0.6 + Math.min((st.hot / this.n) * 2, 0.4);
     }
 
@@ -243,7 +264,9 @@ class CrystalWorld implements World {
     if (b.phase === 'exhale') this.wave = Math.max(this.wave, Math.min(Math.max(b.phaseProgress, 0.001), 1));
     else if (this.wave > 0) { this.wave += dt * 0.25; if (this.wave >= 1) this.wave = 0; }
     this.pal.update(t);
-    this.vis.apply(this.pal, t, this.ease, this.wave, GAIN * this.visibility, this.shimmer);
+    this.snapAge += dt;
+    this.rot = t * 0.012;
+    this.vis.apply(this.pal, t, this.ease, this.wave, GAIN * this.visibility, this.shimmer, this.snapAge, this.snapX, this.snapY, this.snapZ);
     this.cpuMs = performance.now() - t0;
   }
 
@@ -251,11 +274,8 @@ class CrystalWorld implements World {
     this.visibility = v;
     if (!this.vis) return;
     this.vis.setVisible(v > 0.002);
-    const a = this.vis.atomMat.uniforms, bm = this.vis.bondMat.uniforms, d = this.vis.domeMat.uniforms;
-    a.uGain.value = GAIN * v;
-    bm.uGain.value = GAIN * 0.55 * this.pal.bond * v;
-    d.uGain.value = v * (0.55 + 0.9 * this.ease);
-    this.vis.haloMat.uniforms.uGain.value = GAIN * v * (0.12 + 0.45 * this.ease);
+    // gains are set every frame in update() -> vis.apply(); just hide at 0
+    if (v <= 0.002) this.vis.lance.visible = false;
   }
 
   stats(): WorldStats {
