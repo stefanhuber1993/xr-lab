@@ -16,6 +16,7 @@ An AR replica of the user's lammps-live MesoMem demos (https://github.com/stefan
 - `sim.ts` CPU MD: forces + torques analytic, Langevin BAOAB on positions and director angular velocity (ω ⊥ n), cell list for N ≥ 96 with per-axis periodicity, speed caps (vmax 6 σ/τ, ωmax 25) against hand impulses.
 - `scenes.ts` initial configurations + per-scene defaults (kT, σ in metres, drawn diameter, inertia).
 - `membrane-system.ts` glue: placement (local σ frame, world = origin + Ry(yaw)·σ_m·local), hands → local frame, interpolated over MD sub-steps, pinch grab = translational + angular springs to the hand pose, hand colliders.
+- `sim-gpu.ts` WebGPU engine (Assembly + Sheet; Patch stays on the CPU): one compute pass per frame, per sub-step `pre` (kick·drift·O·drift·wrap·walls) and `force` (O(N²) pair loop tiled through workgroup memory + hands + grabs); closing half-kick merged into the next kick. Readback (pos, dir, energies, v²) one frame late into the shared MembraneSim arrays. Keep in sync with sim.ts and applyExternal.
 - `hands.ts` copied from event-horizon (+ grip quaternion, thumb–index gap).
 - `view.ts` InstancedMesh + ShaderMaterial replicating lammps-live's bead shading (theme.py colours, render_style DEFAULT_STYLE lighting). `images` offsets in `update()` are there for periodic copies.
 - `membrane-component.ts` MembraneSim: every tunable + `stat*` read-outs (statCentroid is world m).
@@ -27,7 +28,9 @@ An AR replica of the user's lammps-live MesoMem demos (https://github.com/stefan
 - Frame is world = origin + Ry(yaw)·Rx(tilt)·σ·local (tilt −90° for the sheet).
 - The panel is the child of a yellow grab bar (`panel-handle`, OneHandGrabbable + DistanceGrabbable). It is placed once when XR starts (front-left, low) and never moved by scene changes (user request).
 - CPU cost: 1500 beads ≈ 2.2 ms/step on the Mac (Node), sheet 576 beads ≈ 1.3 ms/step; Assembly defaults to 2 steps/frame. PE/bead goes −2.3 → −2.6 in 300 τ (tools/bench.ts). WebGPU would be the next speed-up.
-- Assembly / Sheet / walls / grab handle typecheck but were never run in the emulator (Mac overloaded; user asked to skip checks).
+- User on the Quest: style good, hand pushing works, Sheet smooth, Assembly (CPU, 1500) laggy → WebGPU.
+- WebGPU check (headless emulator): Assembly kT_kin 0.199 at kT 0.2, PE/bead −2.15 → −2.64 in ~20 s at 12 steps/frame; Sheet PE −3.66, kT 0.021. Not yet measured on the Quest.
+- Walls and the grab handle are still unverified in the emulator.
 
 - Forces and torques match finite differences to 1e-9; NVE drift 6e-4 over 100 τ (dt 0.005). The 7-bead patch holds at kT ≤ 0.1, evaporates at 0.3.
 - Drawn bead diameter is 1σ (repo particle_radius 0.5). The repo's patch "bead_diameter 2" is only for the rotational inertia I = 0.4 (kept). The user rejected 2σ-drawn beads and the first home-made colouring; the shader now copies the repo (blue poles 122,165,217; yellow equator 247,225,122, band |cos| < 0.30; white dot cos > 0.954; sky + sun + Blinn + fresnel + curvature AO + half ACES). The repo's SSAO, contact shadows and depth-edge outline are screen-space passes; the outline is approximated as a dark ring at r/R > 0.9.

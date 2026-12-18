@@ -22,6 +22,7 @@ import { MembraneSim } from './membrane-component.js';
 import { planeFromXR, virtualBox, type Plane } from './room.js';
 import { hexPatch, hexSheet, randomFill, SCENE_DEFAULTS, SceneId, thermalize, type SceneIdT } from './scenes.js';
 import { MembraneSim as Sim } from './sim.js';
+import { GpuMembrane, MAX_PLANES as GPU_MAX_PLANES, MAX_SPH, P, requestComputeDevice } from './sim-gpu.js';
 import { BeadView } from './view.js';
 
 const SIDES = ['left', 'right'] as const;
@@ -54,6 +55,10 @@ export class MembraneSystem extends createSystem({
   planes: { required: [XRPlane] },
 }) {
   private sim = new Sim();
+  /** WebGPU engine (Assembly, Sheet); null → CPU everywhere. */
+  private gpu: GpuMembrane | null = null;
+  private gpuTried = false;
+  private useGpu = false;
   private view!: BeadView;
   private readonly hands = new HandTracker();
   private entity: Entity | null = null;
@@ -117,6 +122,11 @@ export class MembraneSystem extends createSystem({
     this.world.createTransformEntity(this.view.frame);
     this.world.createTransformEntity(this.view.dome);
     this.sim.external = (s, frac) => this.applyExternal(s, frac);
+    void requestComputeDevice().then((d) => {
+      if (d) this.gpu = new GpuMembrane(d);
+      this.gpuTried = true;
+      console.info(`[membrane] compute: ${d ? 'WebGPU' : 'CPU only'}`);
+    });
   }
 
   // ---------------------------------------------------------------- setup
@@ -142,7 +152,6 @@ export class MembraneSystem extends createSystem({
     if (sceneChanged) {
       e.setValue(MembraneSim, 'temperature', def.kT);
       e.setValue(MembraneSim, 'sigmaM', def.sigmaM);
-      e.setValue(MembraneSim, 'stepsPerFrame', def.steps);
     }
     const sim = this.sim;
     this.headPose();
@@ -174,9 +183,13 @@ export class MembraneSystem extends createSystem({
     this.view.setFog(vr, 2.5, 9);
     sim.inertia = def.inertia;
     this.radius = def.drawDiameter / 2;
+    this.useGpu = this.gpu !== null && scene !== SceneId.patch;
+    if (sceneChanged) e.setValue(MembraneSim, 'stepsPerFrame', this.useGpu ? def.gpuSteps : def.steps);
+    e.setValue(MembraneSim, 'statBackend', this.useGpu ? 'webgpu' : 'cpu');
     this.readParams(e);
     thermalize(sim, sim.kT);
     sim.computeForces();
+    if (this.useGpu) this.gpu!.upload(sim);
     this.tint = new Float32Array(sim.n);
     this.grabs[0] = this.grabs[1] = null;
     e.setValue(MembraneSim, 'statN', sim.n);
@@ -499,12 +512,72 @@ export class MembraneSystem extends createSystem({
     }
   }
 
+  /** Same inputs as applyExternal, packed into the GPU uniform (hands, grabs, walls, params). */
+  private packGpu(steps: number): void {
+    const g = this.gpu!;
+    const f = g.pf, u = g.pu, sim = this.sim, ff = sim.ff;
+    u[P.steps] = steps;
+    u[P.seed] = (Math.random() * 0xffffffff) >>> 0;
+    u[P.flags] = this.wallsOn ? 1 : 0;
+    f[P.dt] = sim.dt; f[P.kT] = sim.kT; f[P.gamma] = sim.gamma; f[P.gammaR] = sim.gammaR;
+    f[P.mass] = sim.mass; f[P.inertia] = sim.inertia; f[P.vmax] = sim.vmax; f[P.wmax] = sim.wmax;
+    f[P.kTilt] = ff.kTilt; f[P.kSplay] = ff.kSplay; f[P.zeta] = ff.zeta; f[P.c0] = ff.c0;
+    f[P.rc] = ff.rc; f[P.wc] = ff.wc; f[P.splaySym] = ff.splaySym; f[P.R] = this.radius;
+    for (let a = 0; a < 3; a++) {
+      f[P.L + a] = sim.periodic[a] ? sim.L[a] : 1;
+      u[P.per + a] = sim.periodic[a] ? 1 : 0;
+    }
+    f[P.kh] = 300; f[P.gh] = 20; f[P.kg] = 400; f[P.cg] = 32;
+    f[P.kr] = 200 * sim.inertia; f[P.cr] = 1.6 * Math.sqrt(200 * sim.inertia * sim.inertia);
+    // hand spheres
+    let ns = 0;
+    for (let k = 0; k < 2; k++) {
+      if (!this.hOn[k]) continue;
+      const prev = this.hPrev[k], cur = this.hCur[k], hv = this.hVel[k], hr = this.hRad[k];
+      for (let j = 0; j < this.hCount[k] && ns < MAX_SPH; j++) {
+        if (this.hPre[k] && j >= 1 && j <= 9) continue;
+        const o = 4 * ns;
+        f[P.sphPrev + o] = prev[3 * j]; f[P.sphPrev + o + 1] = prev[3 * j + 1]; f[P.sphPrev + o + 2] = prev[3 * j + 2]; f[P.sphPrev + o + 3] = hr[j];
+        f[P.sphCur + o] = cur[3 * j]; f[P.sphCur + o + 1] = cur[3 * j + 1]; f[P.sphCur + o + 2] = cur[3 * j + 2]; f[P.sphCur + o + 3] = hr[j];
+        f[P.sphVel + o] = hv[3 * j] * this.velScale; f[P.sphVel + o + 1] = hv[3 * j + 1] * this.velScale; f[P.sphVel + o + 2] = hv[3 * j + 2] * this.velScale;
+        ns++;
+      }
+    }
+    u[P.nSph] = ns;
+    // walls
+    const np = Math.min(this.nLocalPlanes, GPU_MAX_PLANES);
+    for (let p = 0; p < np; p++) {
+      const pl = this.localPlanes[p], o = 4 * p;
+      f[P.plC + o] = pl.c[0]; f[P.plC + o + 1] = pl.c[1]; f[P.plC + o + 2] = pl.c[2]; f[P.plC + o + 3] = pl.halfU;
+      f[P.plN + o] = pl.n[0]; f[P.plN + o + 1] = pl.n[1]; f[P.plN + o + 2] = pl.n[2]; f[P.plN + o + 3] = pl.halfV;
+      f[P.plU + o] = pl.u[0]; f[P.plU + o + 1] = pl.u[1]; f[P.plU + o + 2] = pl.u[2];
+    }
+    u[P.nPlanes] = np;
+    // grabs: target at frame start/end (the hand's rotation is held for the frame)
+    for (let k = 0; k < 2; k++) {
+      const gr = this.grabs[k], o = 4 * k;
+      if (!gr) {
+        f[P.grabA + o + 3] = -1;
+        continue;
+      }
+      const q = this.qLocal[k];
+      this.target.copy(gr.off).applyQuaternion(q);
+      f[P.grabA + o] = this.pPrev[k].x + this.target.x; f[P.grabA + o + 1] = this.pPrev[k].y + this.target.y; f[P.grabA + o + 2] = this.pPrev[k].z + this.target.z;
+      f[P.grabA + o + 3] = gr.bead;
+      f[P.grabB + o] = this.pCur[k].x + this.target.x; f[P.grabB + o + 1] = this.pCur[k].y + this.target.y; f[P.grabB + o + 2] = this.pCur[k].z + this.target.z;
+      this.v.subVectors(this.pCur[k], this.pPrev[k]).multiplyScalar(1 / this.tauPerFrame);
+      f[P.grabV + o] = this.v.x; f[P.grabV + o + 1] = this.v.y; f[P.grabV + o + 2] = this.v.z;
+      this.tdir.copy(gr.dirH).applyQuaternion(q);
+      f[P.grabD + o] = this.tdir.x; f[P.grabD + o + 1] = this.tdir.y; f[P.grabD + o + 2] = this.tdir.z;
+    }
+  }
+
   // --------------------------------------------------------------- update
 
   update(delta: number): void {
     if (!this.entity) for (const q of this.queries.sims.entities) this.entity = q;
     const e = this.entity;
-    if (!e) return;
+    if (!e || !this.gpuTried) return;
     if (e.getValue(MembraneSim, 'resetCount') !== this.seen.reset || e.getValue(MembraneSim, 'scene') !== this.seen.scene) {
       this.rebuild(e);
     }
@@ -544,7 +617,11 @@ export class MembraneSystem extends createSystem({
 
     for (let i = 0; i < this.tint.length; i++) this.tint[i] *= 0.9;
     const t0 = performance.now();
-    if (running) {
+    if (running && this.useGpu) {
+      this.packGpu(steps);
+      this.gpu!.frame(steps);
+      for (let k = 0; k < 2; k++) if (this.grabs[k]) this.tint[this.grabs[k]!.bead] = 1;
+    } else if (running) {
       for (let s = 0; s < steps; s++) {
         sim.wantEnergy = s === steps - 1 && this.frameNo % 15 === 0;
         sim.step((s + 1) / steps);
@@ -557,14 +634,16 @@ export class MembraneSystem extends createSystem({
 
     if (this.frameNo % 15 === 0) {
       const n = Math.max(1, sim.n);
+      const src = this.useGpu ? this.gpu! : sim;
       if (running) {
-        e.setValue(MembraneSim, 'statPE', (sim.eIso + sim.eTilt + sim.eSplay) / n);
-        e.setValue(MembraneSim, 'statIso', sim.eIso / n);
-        e.setValue(MembraneSim, 'statTilt', sim.eTilt / n);
-        e.setValue(MembraneSim, 'statSplay', sim.eSplay / n);
+        e.setValue(MembraneSim, 'statPE', (src.eIso + src.eTilt + src.eSplay) / n);
+        e.setValue(MembraneSim, 'statIso', src.eIso / n);
+        e.setValue(MembraneSim, 'statTilt', src.eTilt / n);
+        e.setValue(MembraneSim, 'statSplay', src.eSplay / n);
       }
       let ke = 0;
-      for (let k = 0; k < 3 * sim.n; k++) ke += sim.vel[k] * sim.vel[k];
+      if (this.useGpu) ke = this.gpu!.v2sum;
+      else for (let k = 0; k < 3 * sim.n; k++) ke += sim.vel[k] * sim.vel[k];
       e.setValue(MembraneSim, 'statKT', (sim.mass * ke) / (3 * n));
       e.setValue(MembraneSim, 'statSimRate', running ? simRate : 0);
       e.setValue(MembraneSim, 'statFps', this.fps);

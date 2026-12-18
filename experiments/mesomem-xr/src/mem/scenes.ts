@@ -18,15 +18,17 @@ export interface SceneSetup {
   inertia: number;
   /** MD steps per rendered frame (CPU budget). */
   steps: number;
+  /** MD steps per rendered frame on WebGPU. */
+  gpuSteps: number;
 }
 
 export const SCENE_DEFAULTS: Record<SceneIdT, SceneSetup> = {
   // Repo patch: sphere radius σ (diameter 2σ) → I = (2/5) m σ²; drawn at diameter 1σ.
-  patch: { kT: 0.03, drawDiameter: 1, sigmaM: 0.1, inertia: 0.4, steps: 12 },
+  patch: { kT: 0.03, drawDiameter: 1, sigmaM: 0.1, inertia: 0.4, steps: 12, gpuSteps: 12 },
   // σ is recomputed from the room volume (repo density); 1500 beads ≈ 2 ms/step on a Mac.
-  assembly: { kT: 0.2, drawDiameter: 1, sigmaM: 0.12, inertia: 0.1, steps: 2 },
+  assembly: { kT: 0.2, drawDiameter: 1, sigmaM: 0.12, inertia: 0.1, steps: 2, gpuSteps: 12 },
   // 24×24 at a = 0.8 (repo mesomem_sheet); cell ≈ 1.5 m at σ = 8 cm.
-  sheet: { kT: 0.02, drawDiameter: 1, sigmaM: 0.08, inertia: 0.1, steps: 4 },
+  sheet: { kT: 0.02, drawDiameter: 1, sigmaM: 0.08, inertia: 0.1, steps: 4, gpuSteps: 12 },
 };
 
 /** Hexagonal patch: centre + n_rings rings at spacing a, in the xy-plane, directors +z. */

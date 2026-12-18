@@ -119,7 +119,7 @@ export class PanelSystem extends createSystem({ sims: { required: [MembraneSim] 
       const kt = (e.getValue(MembraneSim, 'statKT') as number).toFixed(3);
       const fps = (e.getValue(MembraneSim, 'statFps') as number).toFixed(0);
       const ms = (e.getValue(MembraneSim, 'statStepMs') as number).toFixed(1);
-      this.set(this.stats.sim, 'sim', `${n} beads  |  ${rate} tau/s  |  kT_kin ${kt}  |  ${fps} fps  |  MD ${ms} ms`);
+      this.set(this.stats.sim, 'sim', `${n} beads (${e.getValue(MembraneSim, 'statBackend') as string})  |  ${rate} tau/s  |  kT_kin ${kt}  |  ${fps} fps  |  MD ${ms} ms`);
       this.set(this.stats.hands, 'hands', `${e.getValue(MembraneSim, 'statHands') as string}  grabbed ${e.getValue(MembraneSim, 'statGrabbed') as string}`);
     });
   }

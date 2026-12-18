@@ -28,6 +28,7 @@ export const MembraneSim = createComponent('MembraneSim', {
   origin: { type: Types.Vec3, default: [0, 1.3, -0.6], help: 'Membrane frame origin in the room (world m)' },
   yaw: { type: Types.Float32, default: 0, help: 'Frame rotation about the vertical, rad' },
 
+  statBackend: { type: Types.String, default: '', help: 'read-only: cpu | webgpu' },
   statN: { type: Types.Int32, default: 0, help: 'read-only' },
   statPE: { type: Types.Float32, default: 0, help: 'read-only: potential energy per bead (ε)' },
   statIso: { type: Types.Float32, default: 0, help: 'read-only: van der Waals energy per bead' },
