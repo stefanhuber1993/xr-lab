@@ -1,0 +1,38 @@
+# Fractal Forest notes
+
+## Structure
+- `growth.ts`: pure TS (no three.js). `ForestSim` owns 6 tree slots × 1024 segments
+  (6144 instances total). A tree is generated whole at sprout time (breadth-first, so a
+  full block trims the deepest level evenly) into shared typed arrays; afterwards each
+  tree is just 4 scalars (growth age, bloom, dissolve start, max depth) → `uTree[6]` uniform.
+  Segment i is grown by `clamp((age - birth_i) / dur_i)`, so per frame there is no attribute upload;
+  attributes are re-uploaded (update ranges) only for slots that sprouted or were cleared.
+- `forest.ts`: 2 draw calls. Branches: InstancedBufferGeometry of an open 6-sided cylinder,
+  unlit, tapered (r = 0.05–0.07·0.7^d + 4 mm), facing-ratio core glow. Sprites: one additive
+  point per segment = growth-front spark / blossom (terminal tips during bloom) / dissolving mote
+  (analytic drift from t0, ~10 s life). Sway: d(p,t) in xz, weighted by (y - rootY)², a function
+  of position only, applied to axis points (branches) and sprites, so joints stay joined.
+- `tools/forest-check.ts`: Node harness.
+
+## Parameters (growth.ts `P`)
+- Growth: age += Δlevel (inhale only, Δlevel>0) × (0.6 + 0.7·depthNorm) × maxAge / 11, so a tree
+  needs ~11 full inhales (depthNorm = depth/12 mm, 0.6 if no sensor depth).
+- Branching: 2 children (10 % 3), length ratio 0.68–0.74 ± 0.08, spread 24–44°, depth 0..9,
+  10 % pruning from depth 4; tropism up + towards (0, 4.8, 0) so canopies close overhead; no branch
+  end within 1.6 m of the eyes. Roots on a ring r = 2.6–3.8 m, y ≈ -1.2, lean 0.22–0.37 inward.
+- Lifecycle: grow → bloom 14 s → dissolve (tips first, 1 s per depth level + 1.5 s jitter, then
+  10 s mote life ≈ 20 s) → rest 3–8 s → sprout at the ring angle furthest from living trees.
+- Start is staggered: slot fractions [bloom, .75, .5, .28, .06, empty 18 s].
+
+## Harness (260 s, sinusoidal breath, depth 10 mm)
+- 6 bpm: always 4–5 trees growing, 1 dissolving most of the time (no tree growing 0 %, nothing
+  fading 12.9 % of time). 2 completed cycles per slot (one slot 1). Max live segments 5766/6144.
+  ~100–300 splits per breath (batched into ≤1 'split' note per 0.35 s: ~95 split notes/min),
+  ~105–117 events/min total. 0 splits outside inhales.
+- 10 bpm: 2–3 cycles per slot, nothing fading 6 % of time.
+
+## Sound
+- `split` (pluck): batched; degree = deepest depth in the batch (0..9), at that split's position.
+- `bloom` (bell chord 0-2-4): at the mean of the tree's tip positions, degree per slot.
+- `dissolve` (bell, release 6 s): 4 notes 1.3 s apart, degrees 9, 7, 5, 3 (descending).
+- Drone: brightness = 0.25 + 0.75·canopy fraction, energy = 0.2 + smoothed growth rate.

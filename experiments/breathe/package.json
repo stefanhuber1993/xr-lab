@@ -1,0 +1,43 @@
+{
+  "name": "breathe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lie down, breathe: your breath drives four calm worlds and their music.",
+  "scripts": {
+    "dev": "iwsdk dev restart --open --foreground",
+    "dev:runtime": "vite",
+    "dev:down": "iwsdk dev down",
+    "dev:status": "iwsdk dev status",
+    "reference:status": "iwsdk reference status",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node tools/test-breath.mjs"
+  },
+  "dependencies": {
+    "@iwsdk/core": "1.2.0",
+    "@pmndrs/uikit": "^1.0.74",
+    "@pmndrs/uikit-horizon": "^1.0.74",
+    "@pmndrs/uikit-lucide": "^1.0.74",
+    "three": "npm:super-three@0.185.0"
+  },
+  "devDependencies": {
+    "@iwsdk/cli": "1.2.0",
+    "@iwsdk/reference": "1.2.0",
+    "@iwsdk/vite-plugin-dev": "1.2.0",
+    "@meta-quest/metavr": "^1.8.1",
+    "@types/node": "^24.19.5",
+    "@types/three": "^0.185.0",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^5.5.0",
+    "vite": "^7.1.4"
+  },
+  "overrides": {
+    "sharp": "0.35.5",
+    "three": "npm:super-three@0.185.0"
+  },
+  "engines": {
+    "node": ">=20.19.0 <21.0.0-0 || >=22.12.0 <23.0.0-0 || >=24.0.0"
+  }
+}

@@ -1,0 +1,61 @@
+# Breathe
+
+Experiment-specific notes for Claude. Lab-wide rules are in the root CLAUDE.md.
+The full design is in PLAN.md (architecture, World interface, audio, per-world briefs).
+
+## Goal
+
+A meditative VR experience. The user lies on their back with one controller on
+the belly; breathing drives four worlds (crystal, murmuration, particle life,
+fractal forest), light and music. 4 × 4 min, slow crossfades, fade to black.
+
+## Status (2026-12-18)
+
+- Phase A (plan) approved. Phase B (spine) built: breath module + tests,
+  audio engine, conductor, sky-frame anchoring, pacer, recorder, HUD, plot,
+  placeholder world in all four slots. Waiting for the user's first lying-down
+  recording before Phase C (worlds).
+
+## How to run / test
+
+- Dev server: port 8085, started headless with `npx @iwsdk/cli dev up --ai-mode agent`
+  from this folder. `.active` belongs to another session: drive breathe with
+  the CLI from this folder (`../../node_modules/.bin/iwsdk ...`), not the MCP tools.
+- Breath tests (Node, no browser): `npm run test -w experiments/breathe`.
+- Analyse a recording: build `tools/analyze-recording.ts` with esbuild (see its
+  header) and run it on `recordings/<session>.json`.
+- URL params: `?mode=xr|seated|desktop`, `?breath=sensor|pacer|synth|replay:<name>`,
+  `?world=<i|id>`, `?worldMin=<min>`, `?debug=1`, `?rec=0`.
+- Everything is drivable through the `BreatheState` component (entity 1):
+  `breathMode`, `startCount`, `skipCount`, `recenterCount`, `worldIndex`,
+  `worldDuration`, `xfadeDuration`, `calibrateDuration`, `showHud`, `showPlot`,
+  `brightness`, `masterGain`. Read-outs: stage, level, phase, rate, depth,
+  confidence, source, trackingLossPct, fps, simMs, particles, voices, audioPeak.
+- Desktop keys: Space start, N next, R recenter, H HUD, P plot, M pacer, D download recording.
+
+## Decisions and findings
+
+- Breath pipeline (src/breath, pure TS): validity -> offset-absorbed effective
+  position (gaps, jumps and moves faster than breathing are frozen out, so
+  the filters never see a step) -> 50 Hz grid -> HP 0.05 Hz per axis -> PCA
+  (20 s) -> LP (rate-adaptive 0.4-1.0 Hz) -> mean/RMS normalisation with
+  soft clip -> blend with pacer by confidence -> one phase detector (velocity
+  Schmitt + noise-aware excursion + 0.8 s dwell) on the final level.
+- HP before PCA (approved deviation): on raw positions drift dominates the covariance.
+- Fixed 0.7 Hz LP lagged 306 ms at 30 bpm and miscounted slow breaths at
+  1.5 mm jitter; the rate-adaptive cutoff fixed both. Synthetic results:
+  lag 0-194 ms over 4-30 bpm, no false flips up to 1.5 mm white jitter;
+  breaks at 2 mm (then confidence drops and the pacer takes over).
+- Event invariants: inhaleStart/exhaleStart strictly alternate, and peak/trough too;
+  a hold that resumes the same direction fires nothing.
+- WGSL: `target` is a reserved word.
+- `this.input` on an IWSDK system is IWSDK's input manager: don't shadow it.
+- Each CLI call takes ~3 s (direct binary) or ~9 s (npx) on the loaded Mac.
+- A source edit reloads the page and resets all state (and ends an XR session).
+- Pauses (end-expiratory pause, box breathing): the high-passed level relaxes
+  during a pause, so phase detection from d(level)/dt fired inhales 1.7-3.4 s
+  early. Phase now uses the derivative of the low-passed position (no HP),
+  which is ~0 in a pause. Onset now +0.6..0.9 s late, never early; threshold
+  0.15 x sinusoid peak velocity. Found via an emulator recording.
+- The IWER emulator reports every controller pose as emulatedPosition=true:
+  set BreatheState.trustEmulated=true to test the sensor path there.

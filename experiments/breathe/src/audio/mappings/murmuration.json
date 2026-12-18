@@ -1,0 +1,55 @@
+{
+  "id": "murmuration",
+  "key": "A",
+  "scale": "aeolian",
+  "drone": {
+    "voices": [
+      -24,
+      -17,
+      -12
+    ],
+    "detuneCents": 8,
+    "cutoff": [
+      150,
+      800
+    ],
+    "gain": 0.2,
+    "air": 0.09,
+    "wave": "sawtooth"
+  },
+  "events": {
+    "turn": {
+      "instrument": "swoosh",
+      "octave": 4,
+      "octaves": 2,
+      "gain": 0.16,
+      "curve": 1.5,
+      "maxPerSec": 0.7,
+      "spatial": true,
+      "quantise": false,
+      "release": 3.5
+    },
+    "cluster": {
+      "instrument": "pad",
+      "octave": 3,
+      "octaves": 2,
+      "gain": 0.2,
+      "curve": 1.5,
+      "maxPerSec": 0.4,
+      "spatial": true,
+      "quantise": true,
+      "attack": 3,
+      "release": 6
+    },
+    "gather": {
+      "instrument": "bell",
+      "octave": 5,
+      "octaves": 2,
+      "gain": 0.1,
+      "curve": 1.5,
+      "maxPerSec": 1,
+      "spatial": true,
+      "quantise": true
+    }
+  }
+}

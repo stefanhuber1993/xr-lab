@@ -1,0 +1,29 @@
+<!--
+  Breathe: flat-page panel. Horizon kit Panel/Button; Lucide icons.
+-->
+<style>
+  .panel-root { flex-direction: column; width: 460px; }
+  .panel-content { flex-direction: column; gap: 6px; padding: 22px; padding-bottom: 12px; }
+  .eyebrow { color: #c9a77c; font-size: 14px; font-weight: 700; letter-spacing: 1.4px; }
+  .heading { color: #f1ece4; font-size: 34px; font-weight: 700; line-height: 40px; }
+  .body { color: #d6d2cb; font-size: 18px; line-height: 25px; }
+  .button { justify-content: flex-start; margin-left: 22px; margin-right: 22px; margin-bottom: 14px; }
+  .button-label { transform-translate-y: 1px; }
+</style>
+<Panel class="panel-root">
+  <div class="panel-content">
+    <div class="eyebrow">XR LAB - MEDITATION</div>
+    <div class="heading">Breathe</div>
+    <div class="body">About 16 minutes. Lie on your back, one controller resting on your belly.</div>
+    <div class="body">Your breathing shapes four worlds, their light and their music.</div>
+    <div class="body">Other controller: trigger starts, A/X recenters, hold B/Y for the next world.</div>
+  </div>
+  <Button id="xr-button" class="button">
+    <ButtonIcon><RectangleGoggles></RectangleGoggles></ButtonIcon>
+    <ButtonLabel class="button-label">Enter VR</ButtonLabel>
+  </Button>
+  <Button id="desktop-button" class="button" variant="secondary">
+    <ButtonIcon><Play></Play></ButtonIcon>
+    <ButtonLabel class="button-label">Start without a headset</ButtonLabel>
+  </Button>
+</Panel>

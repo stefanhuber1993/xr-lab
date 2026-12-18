@@ -1,0 +1,54 @@
+{
+  "id": "placeholder",
+  "key": "D",
+  "scale": "majorPentatonic",
+  "drone": {
+    "voices": [
+      -24,
+      -17,
+      -12
+    ],
+    "detuneCents": 6,
+    "cutoff": [
+      180,
+      900
+    ],
+    "gain": 0.22,
+    "air": 0.05,
+    "wave": "triangle"
+  },
+  "events": {
+    "peak": {
+      "instrument": "bell",
+      "octave": 5,
+      "octaves": 1,
+      "gain": 0.16,
+      "curve": 1.5,
+      "maxPerSec": 1,
+      "spatial": true,
+      "quantise": true
+    },
+    "trough": {
+      "instrument": "pad",
+      "octave": 3,
+      "octaves": 2,
+      "gain": 0.25,
+      "curve": 1.5,
+      "maxPerSec": 0.5,
+      "spatial": false,
+      "quantise": true,
+      "attack": 2.5,
+      "release": 5
+    },
+    "sparkle": {
+      "instrument": "pluck",
+      "octave": 5,
+      "octaves": 2,
+      "gain": 0.12,
+      "curve": 1.5,
+      "maxPerSec": 3,
+      "spatial": true,
+      "quantise": true
+    }
+  }
+}

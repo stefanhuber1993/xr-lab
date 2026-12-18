@@ -1,0 +1,58 @@
+{
+  "id": "forest",
+  "key": "D",
+  "scale": "ionian",
+  "drone": {
+    "voices": [
+      -24,
+      -12,
+      -5
+    ],
+    "detuneCents": 5,
+    "cutoff": [
+      170,
+      950
+    ],
+    "gain": 0.2,
+    "air": 0.06,
+    "wave": "triangle"
+  },
+  "events": {
+    "split": {
+      "instrument": "pluck",
+      "octave": 4,
+      "octaves": 3,
+      "gain": 0.112,
+      "curve": 1.5,
+      "maxPerSec": 1.5,
+      "spatial": true,
+      "quantise": true
+    },
+    "bloom": {
+      "instrument": "bell",
+      "octave": 4,
+      "octaves": 2,
+      "gain": 0.14,
+      "curve": 1.5,
+      "maxPerSec": 0.5,
+      "spatial": true,
+      "quantise": true,
+      "chord": [
+        0,
+        2,
+        4
+      ]
+    },
+    "dissolve": {
+      "instrument": "bell",
+      "octave": 5,
+      "octaves": 2,
+      "gain": 0.08,
+      "curve": 1.5,
+      "maxPerSec": 2,
+      "spatial": true,
+      "quantise": true,
+      "release": 6
+    }
+  }
+}
