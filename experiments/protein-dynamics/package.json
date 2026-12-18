@@ -1,8 +1,9 @@
 {
-  "name": "proteindynamics",
+  "name": "protein-dynamics",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "Pull a titin I27 polyprotein apart with your hands: elastic-network sim on the GPU (WebGPU compute), AR on Quest 3.",
   "scripts": {
     "dev": "iwsdk dev restart --open --foreground",
     "dev:runtime": "vite",

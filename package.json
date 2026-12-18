@@ -1,0 +1,20 @@
+{
+  "name": "xr-lab",
+  "private": true,
+  "type": "module",
+  "description": "Quick-iteration WebXR experiments built with Meta's Immersive Web SDK (IWSDK).",
+  "workspaces": ["experiments/*", "packages/*"],
+  "scripts": {
+    "new": "node scripts/new-experiment.mjs",
+    "use": "node scripts/use-experiment.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "preview:site": "npx -y serve site"
+  },
+  "overrides": {
+    "sharp": "0.35.5",
+    "three": "npm:super-three@0.185.0"
+  },
+  "engines": {
+    "node": ">=20.19.0 <21.0.0-0 || >=22.12.0 <23.0.0-0 || >=24.0.0"
+  }
+}
