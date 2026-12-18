@@ -50,3 +50,18 @@
 - Belly jitter > 0.25 → shimmer ripple climbing the trees from the roots (~3 s), sprites/aurora brighten
   with jitter (`shimmer` bell). Blossom brightness follows positive breath velocity.
 - 4 draw calls total; all materials share one uniforms object.
+
+## Round 3: "feel my breath" (zero-lag breath layer)
+- `uBreath` = smoothstep(level), set every frame, drives directly (no sim lag):
+  - canopy umbrella: every point is pushed away from its tree's trunk axis by mix(-0.14, +0.40, L) × smoothstep(0.6, 4.5 m, height),
+    plus a lift of (L - 0.5) × 0.55 m: a 2 m wide crown opens ~0.8 m outward on inhale and folds in on exhale.
+    A function of position per tree (`uAxis[6]` = root xz + trunk slope), so joints stay joined.
+  - branch luminance × (0.5 + 0.9 L); growth-tip glow × (0.3 + 0.9 L); blossoms size × (0.65 + 0.7 L), brightness × (0.45 + 0.95 L).
+  - aurora × (0.4 + 0.9 L), curtains spread apart and widen with L; a deep-blue sky wash breathes (0.25 + 1.2 L).
+  - fireflies rise 2.6 m peak-to-peak with the breath and their orbit widens on inhale.
+- Exhale: at each exhale start, a drift of petals (season colour: blossom/leaf/amber/snow) leaves deep tips (depth ≥ 5, fully
+  grown; 60 % of terminal tips, 22 % of other deep tips), staggered over 1.5 s, falls ~0.2 m/s and fades within 0.9 × breath period.
+  Amount ∝ the depth of the preceding inhale. Separate Points draw over the sprite geometry (5 draws total).
+- Growth never stops: slow growth outside inhales (`P.restGrowth` = 0.025 level-units/s); inhales still dominate. A finished tree
+  waits for the top of an inhale to bloom (max `P.bloomWait` = 12 s). Split notes are sparse on exhale (≥ 1.5 s apart).
+- Harness (10 s breath): 2 cycles per every slot, tree growing 100 % of time, nothing dissolving 10.8 %.

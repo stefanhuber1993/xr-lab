@@ -69,3 +69,11 @@ fractal forest), light and music. 4 × 4 min, slow crossfades, fade to black.
 - WebGPU default limit: 8 storage buffers per stage (crystal hit 9). WGSL needs
   parentheses when mixing * and ^.
 - Crystal: start T 0.85, kAlways 0.004 -> crystallises at ~60-90 s (was 105-150 s).
+- Round 3 ("feel my breath", after headset feedback that worlds did not follow the
+  breath enough): sims lag 2-3 s, so every world now has a zero-lag shader layer
+  driven by smoothstep(level): whole-scene scale ±20-35 %, luminance ±40-60 %,
+  sky breathes too, a held glow at the top, a long outward wave/petal fall on exhale.
+- Crystal "weird after first breath": neighbour list rebuilt once per frame but
+  atoms could move 0.48 sigma/frame at the speed cap (list skin covers 0.2) ->
+  missed pairs, overlaps, ejections. Fixed: vmax 3, list radius 3.0 sigma.
+- Free-hand tracking alongside a controller was not picked up on the Quest.

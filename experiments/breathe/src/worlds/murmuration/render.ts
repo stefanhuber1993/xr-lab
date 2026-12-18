@@ -49,6 +49,9 @@ export function makeSky(): { mesh: Mesh; mat: ShaderMaterial } {
       uSunDir: { value: new Vector3(0, 0.2, -1).normalize() },
       uMoonDir: { value: new Vector3(0.3, 0.5, 0.8).normalize() },
       uShimmer: { value: 0 },
+      uGlow: { value: 0 },
+      uRing: { value: 0 },
+      uRingA: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -58,6 +61,7 @@ export function makeSky(): { mesh: Mesh; mat: ShaderMaterial } {
       }`,
     fragmentShader: /* glsl */ `
       uniform float uVis; uniform float uLevel; uniform float uTime; uniform float uNight; uniform float uShimmer;
+      uniform float uGlow; uniform float uRing; uniform float uRingA;
       uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uInk; uniform vec3 uLit;
       uniform vec3 uSunDir; uniform vec3 uMoonDir;
       varying vec3 vDir;
@@ -84,15 +88,16 @@ export function makeSky(): { mesh: Mesh; mat: ShaderMaterial } {
         c += uLit * (0.28 * pow(sd, 6.0) + 0.12 * pow(sd, 40.0));
         c = mix(c, uLit * 0.9 + vec3(0.1, 0.06, 0.02), smoothstep(0.9993, 0.9997, sd) * (1.0 - uNight));
         // ink-wash cloud bands: projected onto a high plane, long horizontal strokes
-        vec2 uv = d.xz / (max(h, 0.0) + 0.28);
+        float hs = 0.5 * (h + sqrt(h * h + 0.02)); // smooth max(h, 0): no crease at the horizon
+        vec2 uv = d.xz / (hs + 0.28);
         float drift = uTime * 0.02;
         vec2 q = vec2(uv.x * 1.6 + drift, uv.y * 5.0 - drift * 0.3);
         float n = fbm(q + 0.6 * vec2(fbm(q * 0.7 + 3.1), 0.0));
         float band = 0.55 + 0.45 * sin(uv.y * 4.0 + n * 2.5 + uTime * 0.01);
-        float cl = smoothstep(0.42, 0.72, n * band) * (1.0 - 0.5 * smoothstep(0.8, 1.0, a)) * smoothstep(0.0, 0.2, h);
+        float cl = smoothstep(0.42, 0.72, n * band) * (1.0 - 0.5 * smoothstep(0.8, 1.0, a)) * smoothstep(0.0, 0.25, h);
         float rim = smoothstep(0.36, 0.46, n * band) - smoothstep(0.46, 0.62, n * band);
         c = mix(c, uInk, cl * 0.72);
-        c += uLit * rim * (0.08 + 0.35 * pow(sd, 3.0)) * (1.0 - 0.6 * uNight) * smoothstep(-0.05, 0.1, h);
+        c += uLit * rim * (0.08 + 0.35 * pow(sd, 3.0)) * (1.0 - 0.6 * uNight) * (0.5 + 1.0 * uLevel) * smoothstep(0.0, 0.25, h);
         // night: stars and moon
         if (uNight > 0.01) {
           vec3 g = d * 160.0;
@@ -106,7 +111,13 @@ export function makeSky(): { mesh: Mesh; mat: ShaderMaterial } {
         }
         // washi paper: soft mottling + fine grain
         c *= 0.94 + 0.08 * vnoise(d.xz * 40.0 + d.y * 13.0);
-        c *= 0.9 + 0.12 * uLevel + 0.05 * uShimmer;
+        // breath: whole-sky luminance, a gathered glow at the zenith at the top,
+        // and on the exhale a soft ring of light travelling out to the edges
+        c *= 0.62 + 0.5 * uLevel + 0.05 * uShimmer;
+        c += uLit * 0.13 * uGlow * pow(a, 5.0);
+        float ang = acos(clamp(h, -1.0, 1.0));
+        float rg = (ang - uRing) / 0.16;
+        c += uLit * 0.09 * uRingA * exp(-rg * rg) * (1.0 + 0.8 * cl);
         c = mix(c, uZenith * 0.3, (1.0 - smoothstep(-0.35, 0.0, h)));
         c += (hash2(gl_FragCoord.xy) - 0.5) / 255.0;
         gl_FragColor = vec4(c * uVis, 1.0);
@@ -145,6 +156,12 @@ export function makeBirds(n: number, data: Uint16Array, size = 0.42): Birds {
       uTrail: { value: 2.0 },
       uTrailA: { value: 0.22 },
       uFlap: { value: 10 },
+      uC: { value: new Vector3(0, 27, 0) },
+      uC2: { value: new Vector3(0, 27, 0) },
+      uScale: { value: 1 },
+      uSpread: { value: 8 },
+      uGlow: { value: 0 },
+      uGlowCol: { value: new Color(0.75, 0.48, 0.28) },
       uColor: { value: new Color(0.012, 0.01, 0.022) },
       uAlpha: { value: 0.95 },
     },
@@ -153,7 +170,10 @@ export function makeBirds(n: number, data: Uint16Array, size = 0.42): Birds {
       attribute vec4 aShape;
       uniform vec3 uMin; uniform vec3 uRange; uniform float uSize; uniform float uTime; uniform float uVis;
       uniform float uTrail; uniform float uTrailA; uniform float uFlap; uniform float uAlpha;
+      uniform vec3 uC; uniform vec3 uC2; uniform float uScale; uniform float uSpread; uniform float uGlow;
+      uniform vec3 uColor; uniform vec3 uGlowCol;
       varying float vA;
+      varying vec3 vCol;
       vec3 octDec(vec2 e) {
         e = e * 2.0 - 1.0;
         vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -164,7 +184,11 @@ export function makeBirds(n: number, data: Uint16Array, size = 0.42): Birds {
       }
       void main() {
         float along = aShape.x, across = aShape.y, wing = aShape.z, kind = aShape.w;
-        vec3 p = uMin + aPacked.xyz * uRange;
+        vec3 ps = uMin + aPacked.xyz * uRange;
+        // direct breath layer: scale about the flock centre and move the centre (zero lag)
+        vec3 p = uC2 + (ps - uC) * uScale;
+        float edge = smoothstep(0.7, 1.6, length(ps - uC) / uSpread);
+        vCol = mix(uColor, uGlowCol, uGlow * (0.25 + 0.75 * edge));
         float hw = floor(aPacked.w * 65535.0 + 0.5);
         float hy = floor(hw / 256.0);
         float hx = hw - hy * 256.0;
@@ -193,9 +217,9 @@ export function makeBirds(n: number, data: Uint16Array, size = 0.42): Birds {
         vA *= uVis * mix(1.0, 0.65, smoothstep(22.0, 60.0, dist));
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
       varying float vA;
-      void main() { gl_FragColor = vec4(uColor, vA); }`,
+      varying vec3 vCol;
+      void main() { gl_FragColor = vec4(vCol, vA); }`,
     transparent: true,
     depthWrite: false,
     side: DoubleSide,

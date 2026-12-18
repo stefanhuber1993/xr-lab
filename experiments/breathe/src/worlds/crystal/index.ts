@@ -26,7 +26,7 @@ const N_GPU = 3072;
 const N_CPU = 384;
 const SUB_DEFAULT = 10;
 const SUB_MIN = 4;
-const GAIN = 0.22;
+const GAIN = 0.13; // 0.22 blew the dense core out to white
 
 class CrystalWorld implements World {
   readonly id = 'crystal';
@@ -56,6 +56,9 @@ class CrystalWorld implements World {
   private energy = 0;
   private cpuMs = 0;
   private visibility = 0;
+  private ease = 0.5;
+  private wave = 0;
+  private lastPhase = '';
   // controller / fast layer
   private readonly sp: GpuStepParams = { tBase: 1, heat: 0, substeps: 1, jitter: 0, lx: 0, ly: 0, lz: 1000, lr: 3.5, lanceHeat: 0, lanceCool: 0, kick: 0 };
   private aim = 0; // 0..1 smoothed "ray passes the cluster"
@@ -100,7 +103,7 @@ class CrystalWorld implements World {
     this.attr = new InterleavedBuffer(this.render, 4);
     this.vis = new CrystalVisuals(this.attr, this.n, SIGMA_M, CENTER_Y);
     this.vis.setVisible(false);
-    ctx.scene.add(this.vis.dome, this.vis.bonds, this.vis.atoms, this.vis.lance);
+    ctx.scene.add(this.vis.dome, this.vis.halo, this.vis.bonds, this.vis.atoms, this.vis.lance);
     this.pal.update(0);
   }
 
@@ -147,7 +150,8 @@ class CrystalWorld implements World {
     // lance cursor
     const l = this.vis.lance;
     l.visible = this.visibility > 0.002 && this.aim > 0.02;
-    l.position.set(this.lx * SIGMA_M, CENTER_Y + this.ly * SIGMA_M, this.lz * SIGMA_M);
+    const bs = 1 + 0.32 * (this.ease - 0.5);
+    l.position.set(this.lx * SIGMA_M * bs, CENTER_Y + this.ly * SIGMA_M * bs, this.lz * SIGMA_M * bs);
     const lm = this.vis.lanceMat.uniforms;
     const heatish = 0.06 + sp.lanceHeat - sp.lanceCool;
     (lm.uColor.value as Color).setRGB(
@@ -231,8 +235,15 @@ class CrystalWorld implements World {
 
     const tEff = this.temp.tBase + 0.6 * this.temp.heat + sp.lanceHeat * 0.3;
     this.ctx.audio.setDrone(Math.min(Math.max((tEff - TEMP.floor) / 0.9, 0), 1), Math.min(this.energy + this.shimmer * 0.3, 1));
+    // zero-lag breath layer: eased level + exhale wave (0 = off, runs 0 -> 1 over the exhale)
+    const lv = Math.min(Math.max(b.level, 0), 1);
+    this.ease = lv * lv * (3 - 2 * lv);
+    if (b.phase === 'exhale' && this.lastPhase !== 'exhale') this.wave = 0.001; // new exhale: new wave
+    this.lastPhase = b.phase;
+    if (b.phase === 'exhale') this.wave = Math.max(this.wave, Math.min(Math.max(b.phaseProgress, 0.001), 1));
+    else if (this.wave > 0) { this.wave += dt * 0.25; if (this.wave >= 1) this.wave = 0; }
     this.pal.update(t);
-    this.vis.apply(this.pal, t, b.level, GAIN * this.visibility, this.shimmer);
+    this.vis.apply(this.pal, t, this.ease, this.wave, GAIN * this.visibility, this.shimmer);
     this.cpuMs = performance.now() - t0;
   }
 
@@ -243,7 +254,8 @@ class CrystalWorld implements World {
     const a = this.vis.atomMat.uniforms, bm = this.vis.bondMat.uniforms, d = this.vis.domeMat.uniforms;
     a.uGain.value = GAIN * v;
     bm.uGain.value = GAIN * 0.55 * this.pal.bond * v;
-    d.uGain.value = v;
+    d.uGain.value = v * (0.55 + 0.9 * this.ease);
+    this.vis.haloMat.uniforms.uGain.value = GAIN * v * (0.12 + 0.45 * this.ease);
   }
 
   stats(): WorldStats {

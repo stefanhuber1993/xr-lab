@@ -28,6 +28,9 @@ const UNIFORMS = /* glsl */ `
   uniform float uTime, uSway, uVis, uSeason, uJitter, uVel;
   uniform vec3 uWind;   // gust, xz used
   uniform vec2 uRipple; // t0, strength
+  uniform float uBreath; // eased breath level, zero lag: the canopy opens/closes with it
+  uniform vec4 uAxis[${SLOTS}]; // tree root x, z and trunk slope dx/dy, dz/dy
+  uniform float uExh0, uPetalLife, uPetalAmt;
 `;
 
 const COMMON = /* glsl */ `
@@ -45,6 +48,16 @@ const COMMON = /* glsl */ `
       sin(uTime * 0.29 + p.x * 0.35 + p.y * 0.25) * 0.6 + sin(uTime * 0.17 + p.z * 0.55) * 0.4);
     vec3 gust = uWind * (0.8 + 0.2 * sin(uTime * 2.3 + p.y * 0.9 + p.x * 0.4));
     return w * (calm + vec3(gust.x, 0.0, gust.z));
+  }
+  // Breath field per tree: branches spread out from the trunk axis on inhale (umbrella),
+  // fold in on exhale; a function of position, so joints stay joined.
+  vec3 breathe(vec3 p, int ti, float lv) {
+    vec4 A = uAxis[ti];
+    float h = max(p.y - (${ROOT_Y.toFixed(2)}), 0.0);
+    vec2 q = p.xz - (A.xy + A.zw * h);
+    float w = smoothstep(0.6, 4.5, h);
+    float open = mix(-0.14, 0.40, lv);
+    return vec3(q.x * open * w, (lv - 0.5) * 0.55 * w, q.y * open * w);
   }
   float segDelay(vec4 T) { return (T.w - aInfo.x) * ${P.dissolveDelayPerDepth.toFixed(2)} + aRad.z * ${P.dissolveJitter.toFixed(2)}; }
   vec3 season4(vec3 a, vec3 b, vec3 c, vec3 d) {
@@ -65,7 +78,8 @@ const BRANCH_VS = /* glsl */ `
   attribute vec3 aStart;
   varying vec3 vCol;
   void main() {
-    vec4 T = uTree[int(aInfo.w + 0.5)];
+    int ti = int(aInfo.w + 0.5);
+    vec4 T = uTree[ti];
     float g = clamp((T.x - aInfo.y) / aInfo.z, 0.0, 1.0);
     float td = uTime - T.z - segDelay(T);
     float alive = 1.0 - smoothstep(0.0, 2.0, td);
@@ -78,7 +92,7 @@ const BRANCH_VS = /* glsl */ `
     vec3 e2 = cross(dir, e1);
     float r = mix(aRad.x, aRad.y, y) * (0.35 + 0.65 * smoothstep(0.0, 1.0, g)) * alive;
     vec3 n = e1 * position.x + e2 * position.z;
-    vec3 p = axis + sway(axis) + n * r;
+    vec3 p = axis + sway(axis) + breathe(axis, ti, uBreath) + n * r;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
     float facing = abs(dot(normalize(normalMatrix * n), normalize(-mv.xyz)));
@@ -88,10 +102,10 @@ const BRANCH_VS = /* glsl */ `
     vec3 tip = season4(vec3(0.300, 0.300, 0.200), vec3(0.120, 0.340, 0.110), vec3(0.420, 0.220, 0.060), vec3(0.300, 0.360, 0.450));
     vec3 col = mix(trunk, mid, smoothstep(0.0, 0.5, k));
     col = mix(col, tip, smoothstep(0.45, 1.0, k));
-    float front = (g < 1.0 ? 0.6 * smoothstep(0.6, 1.0, y) : 0.0);  // the growing tip glows
+    float front = (g < 1.0 ? (0.3 + 0.9 * uBreath) * smoothstep(0.6, 1.0, y) : 0.0);  // the growing tip glows
     float bloomLift = T.y * k * k * 0.35;
     float dis = smoothstep(-1.5, 0.0, td) * alive * 0.8;             // brightens as it lets go
-    col *= (0.5 + 0.5 * facing) * (1.0 + front + bloomLift + dis);
+    col *= (0.5 + 0.5 * facing) * (1.0 + front + bloomLift + dis) * (0.5 + 0.9 * uBreath);
     col += vec3(0.25, 0.30, 0.22) * ripple(axis.y);
     vCol = col * uVis;
   }
@@ -107,7 +121,8 @@ const SPRITE_VS = /* glsl */ `
   uniform float uScale;
   varying vec3 vCol;
   void main() {
-    vec4 T = uTree[int(aInfo.w + 0.5)];
+    int ti = int(aInfo.w + 0.5);
+    vec4 T = uTree[ti];
     float g = clamp((T.x - aInfo.y) / aInfo.z, 0.0, 1.0);
     float td = uTime - T.z - segDelay(T);
     float term = aRad.w;
@@ -117,6 +132,7 @@ const SPRITE_VS = /* glsl */ `
     vec3 p; float b; float size; vec3 c;
     if (td > 0.0) {
       vec3 base = position + aVec * (term > 0.5 ? 1.0 : 0.5);
+      base += breathe(base, ti, uBreath);
       float s1 = fract(rnd * 17.31) - 0.5, s2 = fract(rnd * 31.77) - 0.5;
       float vy = mix((0.10 + 0.12 * rnd) * td + 0.004 * td * td, -(0.12 + 0.10 * rnd) * td, fall);
       float flutter = mix(0.05, 0.22, fall * (1.0 - snow));  // autumn leaves tumble widely
@@ -132,8 +148,9 @@ const SPRITE_VS = /* glsl */ `
       p = position + aVec * g;
       float front = (g > 0.0 && g < 1.0) ? sin(g * 3.14159) : 0.0;
       float blossom = term * T.y * step(0.999, g);
-      b = front * 0.35 + blossom * (0.55 + 0.25 * sin(uTime * 0.8 + rnd * 6.28)) * (1.0 + clamp(uVel * 2.0, 0.0, 0.5));
-      size = mix(0.035, 0.075, blossom);
+      b = (front * 0.35 + blossom * (0.55 + 0.25 * sin(uTime * 0.8 + rnd * 6.28))) * (0.45 + 0.95 * uBreath);
+      size = mix(0.035, 0.075, blossom) * (0.65 + 0.7 * uBreath);
+      p += breathe(p, ti, uBreath);
       vec3 bc = season4(mix(vec3(1.0, 0.55, 0.65), vec3(1.0, 0.90, 0.85), rnd), mix(vec3(0.55, 0.95, 0.35), vec3(0.95, 0.85, 0.30), rnd * 0.5),
                         mix(vec3(1.0, 0.50, 0.15), vec3(0.90, 0.25, 0.10), rnd), mix(vec3(0.70, 0.85, 1.0), vec3(1.0), rnd));
       c = blossom > 0.0 ? bc : vec3(0.5, 1.0, 0.55);
@@ -155,6 +172,36 @@ const SPRITE_FS = /* glsl */ `
     vec2 q = gl_PointCoord - 0.5;
     float a = exp(-dot(q, q) * 18.0);
     gl_FragColor = vec4(vCol * a, 1.0);
+  }
+`;
+
+// Exhale petals: on every exhale, a drift of petals/leaves/snow leaves the outer tips and falls slowly.
+const PETAL_VS = /* glsl */ `
+  ${COMMON}
+  uniform float uScale;
+  varying vec3 vCol;
+  void main() {
+    int ti = int(aInfo.w + 0.5);
+    vec4 T = uTree[ti];
+    float g = clamp((T.x - aInfo.y) / aInfo.z, 0.0, 1.0);
+    float td = uTime - T.z - segDelay(T);
+    float rnd = aRad.z, term = aRad.w;
+    float te = uTime - uExh0 - rnd * 1.5;
+    bool on = aInfo.x >= 5.0 && g >= 0.999 && td < -0.5 && te > 0.0 && rnd < (term > 0.5 ? 0.6 : 0.22);
+    float b = on ? smoothstep(0.0, 1.2, te) * (1.0 - smoothstep(uPetalLife * 0.5, uPetalLife, te)) * uPetalAmt : 0.0;
+    if (b < 0.003 || uVis <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+    vec3 tip = position + aVec;
+    tip += breathe(tip, ti, 1.0); // released from the opened canopy
+    float fv = 0.16 + 0.14 * fract(rnd * 7.31);
+    float spread = min(te, 2.0);
+    vec3 p = tip + vec3(0.22 * sin(te * 0.8 + rnd * 30.0) * spread, -fv * te - 0.1 * spread, 0.22 * cos(te * 0.6 + rnd * 17.0) * spread);
+    p += sway(p);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uScale * 0.04 / -mv.z;
+    vec3 c = season4(mix(vec3(1.0, 0.60, 0.70), vec3(1.0, 0.92, 0.88), rnd), mix(vec3(0.60, 1.0, 0.40), vec3(0.95, 0.90, 0.40), rnd),
+                     mix(vec3(1.0, 0.55, 0.15), vec3(0.95, 0.30, 0.10), rnd), vec3(0.80, 0.90, 1.0));
+    vCol = c * b * uVis * 0.45;
   }
 `;
 
@@ -182,9 +229,9 @@ const SKY_FS = /* glsl */ `
     // aurora: three wavering curtains with fine vertical rays
     for (int i = 0; i < 3; i++) {
       float fi = float(i);
-      float zc = (fi - 1.0) * 8.0 + 4.5 * sin(p.x * 0.07 + t * 0.045 + fi * 2.1) + 2.5 * sin(p.x * 0.15 - t * 0.03 * (fi + 1.0));
+      float zc = ((fi - 1.0) * 8.0 * (0.8 + 0.35 * uBreath)) + 4.5 * sin(p.x * 0.07 + t * 0.045 + fi * 2.1) + 2.5 * sin(p.x * 0.15 - t * 0.03 * (fi + 1.0));
       float d = p.y - zc;
-      float w = 1.6 + 1.0 * sin(p.x * 0.05 + fi + t * 0.02);
+      float w = (1.3 + 0.8 * uBreath) * (1.0 + 0.6 * sin(p.x * 0.05 + fi + t * 0.02));
       float band = exp(-d * d / (w * w));
       float rays = 0.55 + 0.45 * sin(p.x * 1.9 + 3.0 * sin(p.x * 0.27 + t * 0.15 + fi) + fi * 5.0);
       float pulse = 0.65 + 0.35 * sin(t * 0.11 + p.x * 0.04 + fi * 1.7);
@@ -192,7 +239,8 @@ const SKY_FS = /* glsl */ `
       vec3 hi = mix(vec3(0.70, 0.20, 0.80), vec3(0.95, 0.35, 0.50), fi * 0.5);
       col += band * rays * pulse * mix(lo, hi, smoothstep(-0.3, 1.8, d / w));
     }
-    col *= uAurora * (1.0 + 0.6 * uJitter);
+    col *= uAurora * (0.4 + 0.9 * uBreath) * (1.0 + 0.6 * uJitter);
+    col += vec3(0.010, 0.020, 0.045) * (0.25 + 1.2 * uBreath); // the whole night sky breathes
     // faint stars
     vec2 cell = floor(p * 0.9);
     float h = hash(cell);
@@ -262,6 +310,9 @@ export class ForestWorld implements World {
   private flyPhase = new Float32Array(N_FLY);
   private flyAttr!: BufferAttribute;
   private glow = 0;
+  private axisU: Vector4[] = [];
+  private lastPhase = '';
+  private inhaleMin = 0;
   private prevPinch = 0;
 
   async init(ctx: WorldContext): Promise<void> {
@@ -269,13 +320,14 @@ export class ForestWorld implements World {
     this.sim = new ForestSim(ctx.rng, ctx.audio, 4);
     this.sim.capacityScale = Math.max(0.4, ctx.quality);
     this.starRnd = ctx.rng(4711);
-    for (let s = 0; s < SLOTS; s++) this.treeU.push(new Vector4(0, 0, 1e6, 9));
+    for (let s = 0; s < SLOTS; s++) { this.treeU.push(new Vector4(0, 0, 1e6, 9)); this.axisU.push(new Vector4()); }
     // One set of uniform objects shared by all materials: update once per frame.
     this.U = {
       uTree: { value: this.treeU }, uTime: { value: 0 }, uSway: { value: 0.6 }, uVis: { value: 0 },
       uSeason: { value: 0 }, uJitter: { value: 0 }, uVel: { value: 0 }, uWind: { value: this.wind },
       uRipple: { value: this.ripple }, uScale: { value: 800 }, uAurora: { value: 0.4 },
       uStar: { value: this.star }, uGlow: { value: 0 },
+      uBreath: { value: 0.5 }, uAxis: { value: this.axisU }, uExh0: { value: -100 }, uPetalLife: { value: 8 }, uPetalAmt: { value: 0 },
     };
     const s = this.sim;
 
@@ -305,6 +357,9 @@ export class ForestWorld implements World {
     const sm = new ShaderMaterial({ uniforms: this.U, vertexShader: SPRITE_VS, fragmentShader: SPRITE_FS, ...add });
     const sprites = new Points(sg, sm);
     sprites.renderOrder = 2;
+    const pm = new ShaderMaterial({ uniforms: this.U, vertexShader: PETAL_VS, fragmentShader: SPRITE_FS, ...add });
+    const petals = new Points(sg, pm);
+    petals.renderOrder = 2;
 
     // Sky plane (aurora, stars, shooting star), facing down at the viewer.
     const kg = new PlaneGeometry(80, 80, 1, 1);
@@ -331,8 +386,8 @@ export class ForestWorld implements World {
     flies.renderOrder = 3;
 
     this.geos = [bg, sg, kg, fg];
-    this.mats = [bm, sm, km, fm];
-    this.objs = [branches, sky, sprites, flies];
+    this.mats = [bm, sm, km, fm, pm];
+    this.objs = [branches, sky, sprites, petals, flies];
     this.attrs = [iStart, iVec, iInfo, iRad, pPos, pVec, pInfo, pRad];
     for (const a of this.attrs) a.setUsage(DynamicDrawUsage);
     for (const o of this.objs) { o.frustumCulled = false; o.visible = false; ctx.scene.add(o); }
@@ -363,7 +418,20 @@ export class ForestWorld implements World {
     for (let s = 0; s < SLOTS; s++) {
       const u = this.treeU[s];
       u.x = sim.age[s]; u.y = sim.bloom[s]; u.z = sim.dissolveT0[s]; u.w = sim.treeDepth[s];
+      this.axisU[s].set(sim.root[s * 3], sim.root[s * 3 + 2], sim.slope[s * 2], sim.slope[s * 2 + 1]);
     }
+    // Zero-lag breath layer: eased level drives the canopy opening, light, aurora.
+    const L = smooth(0, 1, b.level);
+    U.uBreath.value = L;
+    if (b.phase === 'inhale' && this.lastPhase !== 'inhale') this.inhaleMin = b.level;
+    if (b.phase === 'exhale' && this.lastPhase !== 'exhale') {
+      // each exhale releases a drift of petals; amount ~ how deep the inhale was
+      U.uExh0.value = t;
+      U.uPetalAmt.value = Math.min(1, 0.4 + 0.9 * Math.max(0, b.level - this.inhaleMin));
+      const period = b.rate > 1 ? 60 / b.rate : 10;
+      U.uPetalLife.value = Math.min(12, Math.max(4, period * 0.9));
+    }
+    this.lastPhase = b.phase;
 
     // Slow layer: sway (more on exhale), seasons, aurora.
     const target = b.phase === 'exhale' ? 1.0 : 0.6;
@@ -409,7 +477,7 @@ export class ForestWorld implements World {
       this.ctx.audio.emit({ type: 'star', intensity: 0.5, degree: 11 + Math.floor(r() * 3), position: { x: this.star.x, y: SKY_Y, z: this.star.y } });
     }
 
-    this.updateFireflies(dt, t, c);
+    this.updateFireflies(dt, t, c, L);
 
     this.ripple.set(this.rippleT0, this.rippleS);
     U.uTime.value = t;
@@ -425,7 +493,7 @@ export class ForestWorld implements World {
   }
 
   /** Fireflies drift around the canopy; the controller ray draws them, the trigger gathers them. */
-  private updateFireflies(dt: number, t: number, c: ControllerState | null): void {
+  private updateFireflies(dt: number, t: number, c: ControllerState | null, L: number): void {
     const pinch = c ? c.pinch : 0;
     let att = 0, tx = 0, ty = 3.2, tz = 0;
     if (c) {
@@ -446,14 +514,14 @@ export class ForestWorld implements World {
       // home: slow orbits around the canopy
       const a = ph + t * (0.05 + 0.04 * this.flyPhase[i]);
       const hr = 1.2 + 2.2 * this.flyPhase[i];
-      let gx = Math.cos(a) * hr, gy = 2.0 + 2.5 * this.flyPhase[i] + 0.5 * Math.sin(t * 0.3 + ph), gz = Math.sin(a) * hr;
+      let gx = Math.cos(a) * hr * (0.8 + 0.4 * L), gy = 2.0 + 2.5 * this.flyPhase[i] + 0.5 * Math.sin(t * 0.3 + ph) + (L - 0.5) * 2.6, gz = Math.sin(a) * hr * (0.8 + 0.4 * L);
       if (att > 0) {
         const or = 0.25 + 0.5 * (1 - pinch) + 0.3 * this.flyPhase[i];
         const fx = tx + Math.cos(a * 4) * or, fy = ty + Math.sin(t * 0.9 + ph) * or * 0.6, fz = tz + Math.sin(a * 4) * or;
         gx += (fx - gx) * att; gy += (fy - gy) * att; gz += (fz - gz) * att;
       }
       const o = i * 3;
-      const k = 0.8 + 2.0 * att;
+      const k = 1.6 + 2.0 * att;
       V[o] = (V[o] + ((gx - P3[o]) * k + this.wind.x * 0.4 + 0.3 * Math.sin(t * 1.3 + ph * 3)) * dt) * damp;
       V[o + 1] = (V[o + 1] + ((gy - P3[o + 1]) * k + 0.3 * Math.sin(t * 1.1 + ph * 5)) * dt) * damp;
       V[o + 2] = (V[o + 2] + ((gz - P3[o + 2]) * k + this.wind.z * 0.4 + 0.3 * Math.cos(t * 1.7 + ph * 2)) * dt) * damp;

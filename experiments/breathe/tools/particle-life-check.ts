@@ -56,7 +56,8 @@ for (const seed of seeds) {
   for (let s = 0; s < steps; s++) {
     const t = s * DT;
     const level = mode === 'in' ? 1 : mode === 'out' ? 0 : mode === 'pipette' ? 0.5 : 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / 10);
-    breathParams(level, DT, R, p);
+    const le = level * level * (3 - 2 * level);
+    breathParams(level, DT, R * (0.88 + 0.24 * le), p); // wall breathes as in the world
     matrixAt(mats, t, mat);
     if (mode === 'pipette') {
       // Trigger held at a point inside the garden from t=10 s, a flick at 18 s, a belly ripple at 22 s.

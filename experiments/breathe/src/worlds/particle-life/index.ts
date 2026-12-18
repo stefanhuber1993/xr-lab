@@ -51,7 +51,9 @@ class ParticleLifeWorld implements World {
   private readonly look = newLook();
   private readonly frame: FrameInput = {
     t: 0, level: 0.5, flow: 0, shimmer: 0, cursorX: 0, cursorY: CENTER_Y, cursorZ: 0, cursorGlow: 0,
+    breath: 0.5, scale: 1, lum: 1, waveR: 0, waveA: 0, flowT: 0,
   };
+  private hold = 0;
   private analyseAt = 0;
   private energy = 0;
   private cluster = 0;
@@ -117,7 +119,11 @@ class ParticleLifeWorld implements World {
     const step = Math.min(dt, MAX_DT);
     const p = this.params;
     const f = this.frame;
-    breathParams(b.level, step, this.radius, p);
+    // Direct, zero-lag breath layer (eased level): scale, luminance, exhale wave.
+    const lv = Math.min(1, Math.max(0, b.level));
+    const e = lv * lv * (3 - 2 * lv);
+    // The sim's wall also breathes (+-12 %), so the slow layer agrees with the fast one.
+    breathParams(b.level, step, this.radius * (0.88 + 0.24 * e), p);
     matrixAt(this.mats, t, this.matNow);
     lookAt(t, this.look);
 
@@ -179,6 +185,20 @@ class ParticleLifeWorld implements World {
       this.lastPhase = b.phase;
     }
 
+    const atTop = (b.phase === 'hold' && lv > 0.6) || lv > 0.93 ? 1 : 0;
+    this.hold += (atTop - this.hold) * Math.min(1, dt * 1.5);
+    if (b.phase === 'exhale') {
+      const pp = Math.min(1, Math.max(0, b.phaseProgress));
+      f.waveR = 0.15 + 2.3 * (1 - (1 - pp) * (1 - pp));
+      const target = 0.85 * Math.sin(Math.PI * pp);
+      f.waveA += (target - f.waveA) * Math.min(1, dt * 3);
+    } else {
+      f.waveA *= Math.exp(-dt / 0.8);
+    }
+    f.breath = e;
+    f.scale = 0.76 + 0.5 * e;
+    f.lum = 0.5 + 0.8 * e + 0.25 * this.hold;
+    f.flowT += dt * (0.35 + 1.0 * e);
     f.t = t;
     f.level = b.level;
     f.flow = Math.max(-1, Math.min(1, b.velocity * 3));

@@ -67,7 +67,7 @@ export const RIPPLE_W = 0.18;
 // Breath mapping endpoints: [exhale (level 0), inhale (level 1)].
 export const K_RANGE = [0.25, 0.7];
 export const THALF_RANGE = [0.25, 0.45]; // s; longer half-life = less friction
-export const ATTRACT_RANGE = [0.15, 1.0];
+export const ATTRACT_RANGE = [0.35, 1.0];
 export const NOISE_RANGE = [0.12, 0.03];
 
 const lerp = (a: number, b: number, x: number) => a + (b - a) * x;

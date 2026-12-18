@@ -84,3 +84,18 @@ substeps slow sim time, so the crystal arrives later. Bench on the headset.
 - Sounds added: lance (swoosh), freeze (bell dyad), shock (swoosh), shimmer (high bell triad).
 - GPU: uniform grew to 80 B; `out` is now 2N vec4: atoms, then up to 4 bonded partners
   j > i per atom (as floats, -1 = none). Bonds drawn ≤ 4N segments (~6-9k when crystalline).
+
+## Round 3: feel the breath
+
+- Bug behind "weird after the first breath": the GPU Verlet list is rebuilt once per
+  frame, but with vmax 6 and 10 substeps a fast atom moved up to 0.48σ per frame, more
+  than skin/2 (0.2σ). Pairs were missed, atoms overlapped, the clamped LJ force threw them
+  out at vmax: sparking, jittery motion. The CPU harness rebuilt its list on displacement,
+  so it never showed it. Fix: vmax 3 (0.24σ/frame) and list radius 3.0σ (skin/2 = 0.25σ), MAXNB 160.
+- Zero-lag layer (shader uniforms from eased level e = smoothstep(level), every frame):
+  radial expansion about the centre ±31 % for loose/gas atoms (shell blooms out on inhale,
+  rains back on exhale), ±16 % for crystal atoms (thermal-expansion look); loose atoms'
+  glow ×0.45..1.35, crystal ×0.75..1.1 and warms at the top; halo sprite 1.3→2.4 m and
+  ×0.12..0.57; nebula/sky ×0.55..1.45. Bonds glow most at the bottom of the exhale
+  (×0.25 at the top → ×1.35 at the bottom). Each exhale sends a luminous wave outward
+  through the cluster (radius 2σ → 22σ over the exhale's phaseProgress).

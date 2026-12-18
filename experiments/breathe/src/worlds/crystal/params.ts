@@ -18,7 +18,7 @@ export const SIM = {
   wallR: 18,
   wallK: 6,
   pull: 0.1, // constant-magnitude pull to the centre (ε/σ)
-  vmax: 6,
+  vmax: 3, // ≤ skin/2 per frame at 10 substeps (list rebuilt once per frame)
   /** Fraction of the breath heat the fully-coordinated core gets (surface gets 1). */
   coreHeat: 0.25,
   /** ĉi·ĉj above this = solid-like bond; ≥ SOLID_BONDS bonds = solid-like atom. */

@@ -32,16 +32,16 @@ interface Movement {
 
 const MOVEMENTS: Movement[] = [
   // Shallows: teal/aqua, sunlit caustics overhead.
-  { colors: [0x3fb8a8, 0x5fa8d8, 0x8fd0a0, 0x9a8fd8, 0xc8b080], deep: 0x03161f, caustic: 0x4aa0b8, causticAmt: 1.0,
+  { colors: [0x30d0b0, 0x4a80ff, 0xb0e060, 0xc070ff, 0xffb050], deep: 0x03161f, caustic: 0x4aa0b8, causticAmt: 1.0,
     snow: 0xa0c8d0, snowAmt: 0.6, halo: 0.55, membrane: 0.5, rim: 0.2, size: 1.0 },
   // Bloom: warm amber, rose and violet; membranes and halos swell.
-  { colors: [0xe0a050, 0xd07090, 0xe08070, 0x9a70d0, 0xd8c060], deep: 0x120a18, caustic: 0xb07850, causticAmt: 0.55,
+  { colors: [0xffa030, 0xff5080, 0x40c0d0, 0x9a60ff, 0xf0e050], deep: 0x120a18, caustic: 0xb07850, causticAmt: 0.55,
     snow: 0xe0c0a0, snowAmt: 0.8, halo: 0.85, membrane: 0.9, rim: 0.3, size: 1.1 },
   // Abyss: electric bioluminescence on near black, no sunlight.
-  { colors: [0x40d0e0, 0xc050c0, 0x5060f0, 0x50e090, 0x90b0f0], deep: 0x02040e, caustic: 0x3040a0, causticAmt: 0.15,
+  { colors: [0x30e0ff, 0xff40c0, 0x5060ff, 0x40ff90, 0xffd040], deep: 0x02040e, caustic: 0x3040a0, causticAmt: 0.15,
     snow: 0x7090ff, snowAmt: 1.0, halo: 1.0, membrane: 1.0, rim: 0.5, size: 1.0 },
   // Dark-field microscope: pale gold/white rims on black, cell-like rings.
-  { colors: [0xe8dcc0, 0xd8b060, 0xa0d0d8, 0xc0b0d8, 0xe0a888], deep: 0x000000, caustic: 0x000000, causticAmt: 0.0,
+  { colors: [0xfff0d0, 0xffb040, 0x80e0ff, 0xd0a0ff, 0xff8070], deep: 0x000000, caustic: 0x000000, causticAmt: 0.0,
     snow: 0xd0c8b0, snowAmt: 0.3, halo: 0.35, membrane: 0.75, rim: 1.0, size: 0.8 },
 ];
 /** Start time (s) of each movement; blends end at these times. */

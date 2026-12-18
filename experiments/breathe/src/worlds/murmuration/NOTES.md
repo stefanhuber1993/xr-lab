@@ -64,3 +64,17 @@ If too slow: lower N_GPU or quality, or CAP to 8.
 - Events added: hawk (pluck, low), shock (swoosh), flutter (pluck, high, quiet).
 - Harness: hawk at the centroid empties a 5 m sphere (27 -> 0 sampled boids at 4k);
   shockwave + jitter: no NaN, bounded.
+
+## Round 3: "feel my breath" (zero-lag layer)
+- index.ts breathLayer(): e = smoothstep(level). The bird vertex shader draws every boid at
+  C2 + (p - C) * S, with C = the sim centroid (smoothed 1.5 s), S = 1.30 -> 0.72 (exhale -> inhale),
+  C2 pulled 65 % towards the zenith axis and 4 m closer on inhale, 5 m farther on exhale.
+  The sim keeps its slower gather/unfurl underneath.
+- Top of breath: warm luminous edge on the outer birds (uGlow, smoothstep(0.55..1) of level,
+  0.4 s ease) + a gathered glow at the sky zenith. Night: the glow turns silver-blue.
+- Exhale: trails lengthen (+3 m, + 2 m x falling velocity), a soft ring of light travels from the
+  zenith out to the edge of view over the exhale (phaseProgress), clouds lit in the ring.
+- Sky luminance x0.62 (out) .. x1.12 (in); cloud rims 0.5x .. 1.5x.
+- Hawk is drawn through the same transform; its sim-space point is inverse-mapped so it
+  stays on the controller ray.
+- Fixed a crease at the horizon: cloud projection used max(h, 0); now a smooth max.

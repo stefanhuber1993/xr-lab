@@ -44,6 +44,22 @@ export class Palette {
 // ---------- shaders ----------
 const ATOM_VERT = /* glsl */ `
 attribute float aW;
+// Direct, zero-lag breath layer (uBreath = eased level 0..1): radial expansion about the
+// cluster centre, more for loose/hot atoms (an evaporated shell that blooms out on
+// inhale and rains back on exhale) than for the crystal (thermal-expansion look).
+uniform float uBreath; uniform float uWave;
+vec3 breathe(vec3 p, float bonds) {
+  float s = smoothstep(2.0, 9.0, bonds);
+  float k = mix(0.62, 0.32, s);                 // ±31 % loose, ±16 % crystal
+  return p * (1.0 + k * (uBreath - 0.5));
+}
+// exhale: a slow luminous wave travelling outward through the cluster
+float exhaleWave(vec3 p) {
+  float rw = 2.0 + uWave * 20.0;
+  float d = (length(p) - rw) / 2.2;
+  return exp(-d * d) * (1.0 - uWave) * step(0.001, uWave) ;
+}
+
 uniform float uPx; uniform float uSize; uniform float uLevel; uniform float uGain; uniform float uTime;
 uniform float uIri; uniform float uShimmer;
 uniform vec3 uGasHot; uniform vec3 uGasCool; uniform vec3 uIce;
@@ -52,7 +68,8 @@ varying vec3 vCol;
 void main() {
   float bonds = floor(aW);
   float hot = clamp((aW - bonds) * 4.0, 0.0, 1.0);
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 bp = breathe(position, bonds);
+  vec4 mv = modelViewMatrix * vec4(bp, 1.0);
   gl_Position = projectionMatrix * mv;
   float s = smoothstep(2.0, 9.0, bonds);
   vec3 gas = mix(uGasCool, uGasHot, hot);
@@ -63,7 +80,9 @@ void main() {
   vec3 irid = 0.55 + 0.45 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + ph));
   vec3 ice = mix(uIce, uIce * irid * 1.5, uIri * (0.35 + 0.65 * fres));
   ice = mix(ice, vec3(1.0), 0.25 * smoothstep(10.0, 12.0, bonds));
-  float glow = mix(0.3 + 0.9 * hot, 0.45 + 0.25 * uLevel + 0.35 * fres, s);
+  // inhale gathers warmth and light (loose atoms most); crystal keeps a calmer glow
+  float glow = mix((0.3 + 0.9 * hot) * (0.45 + 0.9 * uBreath), (0.45 + 0.35 * fres) * (0.75 + 0.35 * uBreath), s);
+  glow += 0.9 * exhaleWave(position);
   // twinkle on belly jitter: per-atom phase, gentle (no strobing)
   float tw = sin(uTime * 7.0 + float(gl_VertexID) * 2.399);
   glow *= 1.0 + uShimmer * 0.8 * tw * tw;
@@ -71,6 +90,7 @@ void main() {
   vec3 dl = position - uLance.xyz;
   float wl = exp(-dot(dl, dl) / 12.0) * abs(uLance.w);
   vec3 col = mix(gas, ice, s);
+  col = mix(col, uGasHot, 0.25 * s * uBreath);   // crystal warms at the top of the breath
   col = mix(col, uLance.w > 0.0 ? vec3(1.0, 0.45, 0.15) : vec3(0.5, 0.85, 1.0), clamp(wl, 0.0, 0.8));
   vCol = col * glow * (1.0 + wl) * uGain;
   gl_PointSize = max(uPx * uSize * mix(1.2, 0.8, s) / -mv.z, 1.5);
@@ -85,16 +105,34 @@ void main() {
 
 const BOND_VERT = /* glsl */ `
 attribute float aW;
+// Direct, zero-lag breath layer (uBreath = eased level 0..1): radial expansion about the
+// cluster centre, more for loose/hot atoms (an evaporated shell that blooms out on
+// inhale and rains back on exhale) than for the crystal (thermal-expansion look).
+uniform float uBreath; uniform float uWave;
+vec3 breathe(vec3 p, float bonds) {
+  float s = smoothstep(2.0, 9.0, bonds);
+  float k = mix(0.62, 0.32, s);                 // ±31 % loose, ±16 % crystal
+  return p * (1.0 + k * (uBreath - 0.5));
+}
+// exhale: a slow luminous wave travelling outward through the cluster
+float exhaleWave(vec3 p) {
+  float rw = 2.0 + uWave * 20.0;
+  float d = (length(p) - rw) / 2.2;
+  return exp(-d * d) * (1.0 - uWave) * step(0.001, uWave) ;
+}
+
 uniform float uGain; uniform float uTime; uniform float uLevel;
 uniform vec3 uIce;
 varying vec3 vCol;
 void main() {
   float bonds = floor(aW);
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec4 mv = modelViewMatrix * vec4(breathe(position, bonds), 1.0);
   gl_Position = projectionMatrix * mv;
   float s = smoothstep(6.0, 11.0, bonds);
-  float pulse = 0.75 + 0.25 * sin(uTime * 0.8 + dot(position, vec3(0.3, 0.5, 0.2)));
-  vCol = mix(uIce, vec3(1.0), 0.35) * s * pulse * (1.0 - 0.45 * uLevel) * uGain;
+  float pulse = 0.8 + 0.2 * sin(uTime * 0.5 + dot(position, vec3(0.3, 0.5, 0.2)));
+  // bonds glow strongest at the bottom of the exhale: crystallised calm
+  float calm = 1.0 - smoothstep(0.0, 0.85, uBreath);
+  vCol = mix(uIce, vec3(1.0), 0.35) * s * pulse * (0.25 + 1.1 * calm + 0.8 * exhaleWave(position)) * uGain;
 }`;
 const BOND_FRAG = /* glsl */ `
 varying vec3 vCol;
@@ -116,6 +154,21 @@ void main() {
   float rr = (d - 0.3 - 0.03 * sin(uTime * 2.0)) * 22.0;
   float ring = exp(-rr * rr) * 0.5;
   gl_FragColor = vec4(uColor * (core + ring) * smoothstep(0.5, 0.4, d) * uGain, 1.0);
+}`;
+
+const HALO_VERT = /* glsl */ `
+uniform float uPx; uniform float uSize;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = min(uPx * uSize / -mv.z, 1400.0);
+}`;
+const HALO_FRAG = /* glsl */ `
+uniform vec3 uColor; uniform float uGain;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float a = exp(-d * d * 4.0) * smoothstep(1.0, 0.7, d);
+  gl_FragColor = vec4(uColor * a * uGain, 1.0);
 }`;
 
 const DOME_VERT = /* glsl */ `
@@ -161,6 +214,8 @@ export class CrystalVisuals {
   readonly bonds: LineSegments;
   readonly lance: Points;
   readonly dome: Mesh;
+  readonly halo: Points;
+  readonly haloMat: ShaderMaterial;
   readonly atomMat: ShaderMaterial;
   readonly bondMat: ShaderMaterial;
   readonly lanceMat: ShaderMaterial;
@@ -182,7 +237,7 @@ export class CrystalVisuals {
         uPx: { value: 700 }, uSize: { value: 0.05 }, uLevel: { value: 0.5 }, uGain: { value: 0 }, uTime: { value: 0 },
         uIri: { value: 0 }, uShimmer: { value: 0 },
         uGasHot: { value: new Color() }, uGasCool: { value: new Color() }, uIce: { value: new Color() },
-        uLance: { value: [0, 0, 1000, 0] },
+        uLance: { value: [0, 0, 1000, 0] }, uBreath: { value: 0.5 }, uWave: { value: 0 },
       },
       vertexShader: ATOM_VERT, fragmentShader: ATOM_FRAG, ...common,
     });
@@ -197,7 +252,7 @@ export class CrystalVisuals {
     bg.setIndex(this.bondAttr);
     bg.setDrawRange(0, 0);
     this.bondMat = new ShaderMaterial({
-      uniforms: { uGain: { value: 0 }, uTime: { value: 0 }, uLevel: { value: 0.5 }, uIce: { value: new Color() } },
+      uniforms: { uGain: { value: 0 }, uTime: { value: 0 }, uLevel: { value: 0.5 }, uIce: { value: new Color() }, uBreath: { value: 0.5 }, uWave: { value: 0 } },
       vertexShader: BOND_VERT, fragmentShader: BOND_FRAG, ...common,
     });
     this.bonds = new LineSegments(bg, this.bondMat);
@@ -209,6 +264,17 @@ export class CrystalVisuals {
       vertexShader: LANCE_VERT, fragmentShader: LANCE_FRAG, ...common,
     });
     this.lance = new Points(lg, this.lanceMat);
+    // breathing halo around the cluster
+    const hg = add(new BufferGeometry());
+    hg.setAttribute('position', new Float32BufferAttribute([0, 0, 0], 3));
+    this.haloMat = new ShaderMaterial({
+      uniforms: { uPx: { value: 700 }, uSize: { value: 1.6 }, uColor: { value: new Color() }, uGain: { value: 0 } },
+      vertexShader: HALO_VERT, fragmentShader: HALO_FRAG, ...common,
+    });
+    this.halo = new Points(hg, this.haloMat);
+    this.halo.position.set(0, centerY, 0);
+    this.halo.frustumCulled = false;
+    this.halo.renderOrder = -5;
     // nebula dome
     const dg = add(new SphereGeometry(80, 64, 32));
     this.domeMat = new ShaderMaterial({
@@ -244,27 +310,38 @@ export class CrystalVisuals {
     this.bondAttr.needsUpdate = true;
   }
 
-  apply(pal: Palette, t: number, level: number, gain: number, shimmer: number): void {
+  /** e = eased breath level 0..1 (zero lag), wave = exhale wave progress (0 = off). */
+  apply(pal: Palette, t: number, e: number, wave: number, gain: number, shimmer: number): void {
+    const level = e;
     const a = this.atomMat.uniforms;
+    a.uBreath.value = e; a.uWave.value = wave;
+    const bu = this.bondMat.uniforms;
+    bu.uBreath.value = e; bu.uWave.value = wave;
+    // halo: swells and warms on inhale, settles cool and faint on exhale
+    const h = this.haloMat.uniforms;
+    h.uSize.value = 1.3 + 1.1 * e;
+    (h.uColor.value as Color).copy(pal.ice).lerp(pal.gasHot, 0.25 + 0.5 * e);
+    h.uGain.value = gain * (0.12 + 0.45 * e);
     a.uTime.value = t; a.uLevel.value = level; a.uGain.value = gain; a.uIri.value = pal.iri; a.uShimmer.value = shimmer;
     (a.uGasHot.value as Color).copy(pal.gasHot); (a.uGasCool.value as Color).copy(pal.gasCool); (a.uIce.value as Color).copy(pal.ice);
     const b = this.bondMat.uniforms;
     b.uTime.value = t; b.uLevel.value = level; b.uGain.value = gain * 0.55 * pal.bond; (b.uIce.value as Color).copy(pal.ice);
     const d = this.domeMat.uniforms;
-    d.uTime.value = t; d.uGain.value = gain / 0.22; d.uStars.value = pal.stars;
+    // the whole sky breathes: nebula brightness ±45 %
+    d.uTime.value = t; d.uGain.value = (gain / 0.22) * (0.55 + 0.9 * e); d.uStars.value = pal.stars;
     (d.uNeb1.value as Color).copy(pal.neb1); (d.uNeb2.value as Color).copy(pal.neb2);
     this.dome.rotation.y = t * 0.003;
     this.lanceMat.uniforms.uTime.value = t;
   }
 
   setVisible(v: boolean): void {
-    this.atoms.visible = v; this.bonds.visible = v; this.dome.visible = v;
+    this.atoms.visible = v; this.bonds.visible = v; this.dome.visible = v; this.halo.visible = v;
     if (!v) this.lance.visible = false;
   }
 
   dispose(): void {
-    for (const o of [this.atoms, this.bonds, this.lance, this.dome]) o.removeFromParent();
+    for (const o of [this.atoms, this.bonds, this.lance, this.dome, this.halo]) o.removeFromParent();
     for (const g of this.geos) g.dispose();
-    for (const m of [this.atomMat, this.bondMat, this.lanceMat, this.domeMat]) m.dispose();
+    for (const m of [this.atomMat, this.bondMat, this.lanceMat, this.domeMat, this.haloMat]) m.dispose();
   }
 }

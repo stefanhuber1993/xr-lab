@@ -25,6 +25,17 @@ export interface FrameInput {
   cursorX: number; cursorY: number; cursorZ: number;
   /** 0 = no controller, ~0.25 passive, 1 = full pinch. */
   cursorGlow: number;
+  /** Eased breath 0..1 (zero lag): drives the direct whole-scene layer. */
+  breath: number;
+  /** Render-space radial scale of the garden about its centre. */
+  scale: number;
+  /** Overall luminance multiplier. */
+  lum: number;
+  /** Exhale wave: shell radius (m from centre, rendered) and amplitude. */
+  waveR: number;
+  waveA: number;
+  /** Breath-paced time for drift (snow, caustics): slower on exhale. */
+  flowT: number;
 }
 
 const blend = { transparent: true, depthWrite: false, depthTest: false, blending: AdditiveBlending } as const;
@@ -46,6 +57,8 @@ export class GardenView {
     for (let i = 0; i < SPECIES; i++) this.colors.push(new Color(1, 1, 1));
     const shared = {
       uVis: { value: 0 }, uTime: { value: 0 }, uLevel: { value: 0.5 }, uScale: { value: 700 },
+      uBreathScale: { value: 1 }, uLum: { value: 1 }, uWaveR: { value: 0 }, uWaveA: { value: 0 }, uFlowT: { value: 0 },
+      uCenterY: { value: CENTER_Y },
       uColors: { value: this.colors },
     };
 
@@ -59,7 +72,7 @@ export class GardenView {
     this.pMat = new ShaderMaterial({
       uniforms: {
         ...shared,
-        uHalf: { value: HALF }, uCenterY: { value: CENTER_Y }, uSize: { value: 0.03 }, uRim: { value: 0.2 },
+        uHalf: { value: HALF }, uSize: { value: 0.03 }, uRim: { value: 0.2 },
         uHalo: { value: 0.5 }, uShimmer: { value: 0 }, uFlow: { value: 0 }, uCursor: { value: new Vector4(0, CENTER_Y, 0, 0) },
       },
       vertexShader: /* glsl */ `
@@ -67,11 +80,16 @@ export class GardenView {
         attribute float aSpecies;
         uniform vec3 uColors[${SPECIES}];
         uniform float uScale, uLevel, uHalf, uCenterY, uSize, uRim, uShimmer, uFlow, uTime;
+        uniform float uBreathScale, uLum, uWaveR, uWaveA;
         uniform vec4 uCursor;
         varying vec3 vCol;
         float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
         void main() {
-          vec3 p = (position - 0.5) * (2.0 * uHalf) + vec3(0.0, uCenterY, 0.0);
+          // Direct breath layer: the whole garden swells about its centre with the breath.
+          vec3 rel = (position - 0.5) * (2.0 * uHalf) * uBreathScale;
+          vec3 p = rel + vec3(0.0, uCenterY, 0.0);
+          float wq = (length(rel) - uWaveR) / 0.22;
+          float wave = uWaveA * exp(-wq * wq);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float h = hash(float(gl_VertexID) * 0.618 + 1.3);
@@ -80,12 +98,12 @@ export class GardenView {
           vec3 dc = p - uCursor.xyz;
           float cg = uCursor.w * exp(-dot(dc, dc) / 0.12);
           float dist = length(p);
-          gl_PointSize = uScale * uSize * (1.0 + 0.12 * uFlow + 0.5 * cg) / max(-mv.z, 0.1);
+          gl_PointSize = uScale * uSize * (0.85 + 0.3 * uLevel + 0.5 * cg + 0.6 * wave) / max(-mv.z, 0.1);
           float nearFade = smoothstep(1.4, 1.8, dist);
           float farFade = 1.0 - 0.45 * smoothstep(3.0, 5.0, dist);
           vec3 base = uColors[int(aSpecies + 0.5)];
-          vec3 col = mix(base, vec3(1.0, 0.96, 0.88), clamp(uRim * aSpeed * 1.6, 0.0, 0.85));
-          float glow = (0.4 + 0.25 * uLevel + 0.5 * aSpeed) * (1.0 + tw * (0.35 + 2.0 * uShimmer) + 1.5 * cg);
+          vec3 col = mix(base, vec3(1.0, 0.96, 0.88), clamp(uRim * aSpeed * 1.6 + 0.35 * wave, 0.0, 0.85));
+          float glow = (0.45 + 0.45 * aSpeed) * uLum * (1.0 + tw * (0.35 + 2.0 * uShimmer) + 1.5 * cg + 1.6 * wave);
           vCol = col * glow * nearFade * farFade;
         }`,
       fragmentShader: /* glsl */ `
@@ -95,9 +113,9 @@ export class GardenView {
           vec2 q = gl_PointCoord - 0.5;
           float d2 = dot(q, q) * 4.0;
           if (d2 > 1.0) discard;
-          float core = exp(-d2 * 22.0);
+          float core = exp(-d2 * 16.0);
           float halo = exp(-d2 * 4.0) * uHalo * 0.3;
-          gl_FragColor = vec4(vCol * ((core + halo) * (1.0 - d2) * uVis * 0.18), 1.0);
+          gl_FragColor = vec4(vCol * ((core + halo) * (1.0 - d2) * uVis * 0.26), 1.0);
         }`,
       ...blend,
     });
@@ -119,16 +137,21 @@ export class GardenView {
         attribute float aRad, aSpecies, aAlpha;
         uniform vec3 uColors[${SPECIES}];
         uniform vec3 uCursorCol;
-        uniform float uScale;
+        uniform float uScale, uBreathScale, uCenterY, uLum;
         varying vec3 vCol;
         varying float vSeed;
         void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          bool cursor = aSpecies > 4.5;
+          float sc = cursor ? 1.0 : uBreathScale;
+          vec3 p = vec3(0.0, uCenterY, 0.0) + (position - vec3(0.0, uCenterY, 0.0)) * sc;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = min(uScale * 2.6 * aRad / max(-mv.z, 0.3), 700.0);
-          float nearFade = smoothstep(1.4, 1.9, length(position));
+          // Membranes contract a little relative to the garden on inhale (gathering), loosen on exhale.
+          float rs = cursor ? 1.0 : sc * (1.15 - 0.25 * smoothstep(0.85, 1.25, uBreathScale));
+          gl_PointSize = min(uScale * 2.6 * aRad * rs / max(-mv.z, 0.3), 700.0);
+          float nearFade = smoothstep(1.4, 1.9, length(p));
           vec3 c = aSpecies > 4.5 ? uCursorCol : uColors[int(min(aSpecies, 4.0) + 0.5)];
-          vCol = c * aAlpha * (aSpecies > 4.5 ? 1.0 : nearFade);
+          vCol = c * aAlpha * (cursor ? 1.0 : nearFade * uLum);
           vSeed = float(gl_VertexID) * 1.7;
           if (aAlpha < 0.002) gl_PointSize = 0.0;
         }`,
@@ -145,7 +168,7 @@ export class GardenView {
           float x = (d - rr) / 0.07;
           float ring = exp(-x * x);
           float inner = 0.22 * smoothstep(rr, 0.0, d);
-          gl_FragColor = vec4(vCol * ((ring * 0.6 + inner) * (1.0 - d * d) * uVis * uMembrane * 0.2), 1.0);
+          gl_FragColor = vec4(vCol * ((ring * 0.6 + inner) * (1.0 - d * d) * uVis * uMembrane * 0.32), 1.0);
         }`,
       ...blend,
     });
@@ -164,21 +187,21 @@ export class GardenView {
     this.sMat = new ShaderMaterial({
       uniforms: { ...shared, uSnow: { value: new Color(0, 0, 0) } },
       vertexShader: /* glsl */ `
-        uniform float uTime, uScale;
+        uniform float uFlowT, uScale, uLum;
         uniform vec3 uSnow;
         varying vec3 vCol;
         void main() {
           vec4 s = vec4(position.xyz, 0.0);
           float h = fract(position.x * 0.37 + position.z * 0.71);
-          s.y = 2.5 + mod(s.y - uTime * (0.03 + 0.05 * h), 12.0);
-          s.x += 0.35 * sin(uTime * 0.07 + h * 30.0);
-          s.z += 0.35 * cos(uTime * 0.05 + h * 20.0);
+          s.y = 2.5 + mod(s.y - uFlowT * (0.03 + 0.05 * h), 12.0);
+          s.x += 0.35 * sin(uFlowT * 0.07 + h * 30.0);
+          s.z += 0.35 * cos(uFlowT * 0.05 + h * 20.0);
           s.w = 1.0;
           vec4 mv = modelViewMatrix * s;
           gl_Position = projectionMatrix * mv;
           gl_PointSize = uScale * 0.035 / max(-mv.z, 0.5);
           float fade = smoothstep(2.5, 4.0, s.y) * (1.0 - smoothstep(11.0, 14.5, s.y));
-          vCol = uSnow * fade * (0.5 + 0.5 * sin(uTime * 0.3 + h * 50.0));
+          vCol = uSnow * fade * (0.5 + 0.5 * sin(uFlowT * 0.3 + h * 50.0)) * (0.5 + 0.5 * uLum);
         }`,
       fragmentShader: /* glsl */ `
         uniform float uVis;
@@ -205,23 +228,26 @@ export class GardenView {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: /* glsl */ `
-        uniform float uVis, uTime, uLevel;
+        uniform float uVis, uFlowT, uLevel, uLum, uWaveA, uWaveR;
         uniform vec3 uDeep, uCaustic;
         varying vec3 vDir;
         void main() {
           vec3 n = normalize(vDir);
           float up = n.y;
-          vec3 col = uDeep * (0.5 + 0.8 * smoothstep(-0.3, 1.0, up));
+          vec3 col = uDeep * (0.5 + 0.8 * smoothstep(-0.3, 1.0, up)) * (0.45 + 0.75 * uLevel);
+          // The exhale wave reaches the sky as a soft ring widening around the zenith.
+          float ringQ = (acos(clamp(up, -1.0, 1.0)) - uWaveR * 0.45) / 0.12;
+          col += uDeep * 2.5 * uWaveA * exp(-ringQ * ringQ);
           vec2 p = n.xz / max(up + 0.3, 0.12) * 3.2;
           float c = 0.0;
           for (int i = 0; i < 3; i++) {
             float fi = float(i);
-            p += 0.55 * vec2(sin(p.y * 1.6 + uTime * 0.21 + fi * 1.3), cos(p.x * 1.4 - uTime * 0.17 + fi * 2.1));
+            p += 0.55 * vec2(sin(p.y * 1.6 + uFlowT * 0.21 + fi * 1.3), cos(p.x * 1.4 - uFlowT * 0.17 + fi * 2.1));
             c += 1.0 / (1.0 + 9.0 * abs(sin(p.x * 0.9) * sin(p.y * 0.9)));
           }
           c = c / 3.0;
           c = c * c * c;
-          col += uCaustic * c * smoothstep(0.05, 0.7, up) * (0.55 + 0.45 * uLevel) * 0.55;
+          col += uCaustic * c * smoothstep(0.05, 0.7, up) * (0.35 + 0.75 * uLevel) * 0.55;
           gl_FragColor = vec4(col * uVis, 1.0);
         }`,
       side: BackSide,
@@ -242,7 +268,12 @@ export class GardenView {
     for (let s = 0; s < SPECIES; s++) this.colors[s].setRGB(look.colors[s * 3], look.colors[s * 3 + 1], look.colors[s * 3 + 2]);
     const pu = this.pMat.uniforms;
     pu.uTime.value = f.t;
-    pu.uLevel.value = f.level;
+    pu.uLevel.value = f.breath; // shared: eased breath
+    pu.uBreathScale.value = f.scale;
+    pu.uLum.value = f.lum;
+    pu.uWaveR.value = f.waveR;
+    pu.uWaveA.value = f.waveA;
+    pu.uFlowT.value = f.flowT;
     pu.uSize.value = 0.03 * look.size;
     pu.uRim.value = look.rim;
     pu.uHalo.value = look.halo;
@@ -250,14 +281,10 @@ export class GardenView {
     pu.uFlow.value = f.flow;
     (pu.uCursor.value as Vector4).set(f.cursorX, f.cursorY, f.cursorZ, f.cursorGlow);
     const mu = this.mMat.uniforms;
-    mu.uTime.value = f.t;
     mu.uMembrane.value = look.membrane;
     const su = this.sMat.uniforms;
-    su.uTime.value = f.t;
     (su.uSnow.value as Color).setRGB(look.snow[0], look.snow[1], look.snow[2]);
     const du = this.dMat.uniforms;
-    du.uTime.value = f.t;
-    du.uLevel.value = f.level;
     (du.uDeep.value as Color).setRGB(look.deep[0], look.deep[1], look.deep[2]);
     (du.uCaustic.value as Color).setRGB(look.caustic[0], look.caustic[1], look.caustic[2]);
     this.mBuf.needsUpdate = true;

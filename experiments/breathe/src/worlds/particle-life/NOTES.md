@@ -70,3 +70,17 @@
 - Overflow fix: NSAT 120 -> 80, CAP 128 -> 160. Harness (N=3072, 30 s): max
   cell 90-102, overflow 0, clustering 4.2-4.3 inhale vs 1.8-1.9 exhale.
   Pipette run: ~1000 particles gather within 0.35 m, flick scatters them, no NaN.
+
+## Round 3 (feel the breath)
+- Direct zero-lag layer from e = smoothstep(level): render scale about the garden
+  centre 0.76 -> 1.26 (particles + membranes; membranes also contract slightly vs
+  the garden on inhale), luminance 0.5 -> 1.3 (+0.25 soft glow held at the top),
+  point size 0.85 -> 1.15, dome gradient and caustics 0.45 -> 1.2.
+- Exhale wave: a luminous shell travels out from the centre over the exhale
+  (radius 0.15 -> 2.45 m, ease-out, amplitude sin(pi * phaseProgress)), brightens,
+  enlarges and whitens particles it passes, and continues as a widening ring
+  around the zenith on the dome.
+- Snow and caustics move on breath-paced time (rate 0.35 -> 1.35): slow, still on exhale.
+- Sim wall radius breathes 0.88 -> 1.12 R; exhale attraction 0.15 -> 0.35 so creatures
+  persist (harness: in blobs 45 % exhale vs 60 % inhale, clusterIdx 2.3 vs 3.5-4.5, no overflow).
+- More saturated, well-separated species palettes in all four movements. Event gains x0.65.

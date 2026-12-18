@@ -79,6 +79,13 @@ class MurmurationWorld implements World {
   private waveT = -10; private waveK = 0;
   private tFlutter = -10;
   private jitter = 0;
+  // direct breath layer (zero lag, shader uniforms)
+  private e = 0.5; // eased level
+  private sc = 1; // radial scale about the flock centre
+  private cx0 = 0; private cy0 = 27; private cz0 = 0; // smoothed sim centroid
+  private cx2 = 0; private cy2 = 27; private cz2 = 0; // displayed centre
+  private glow = 0;
+  private ring = 0; private ringA = 0;
   private g = 0.5;
   private pendingDt = 0;
   private seenVersion = 0;
@@ -161,6 +168,7 @@ class MurmurationWorld implements World {
     p.kSwirl *= 1 + 0.9 * smooth01(0.45, 0.6, evo) * (1 - smooth01(0.8, 0.95, evo));
     const x = this.extra;
     x.cx = 7 * Math.sin(t / 37); x.cz = 7 * Math.sin(t / 51 + 1.3);
+    this.breathLayer(dt, b);
     this.interact(dt, t, h);
     this.pendingDt = Math.min(this.pendingDt + dt, 0.1);
 
@@ -219,7 +227,10 @@ class MurmurationWorld implements World {
         this.hvx += (vx + c.dx * 0.5 - this.hvx) * kv; this.hvy += (vy + c.dy * 0.5 - this.hvy) * kv; this.hvz += (vz + c.dz * 0.5 - this.hvz) * kv;
       }
       const grip = Math.max(c.pinch, c.squeeze);
-      x.hx = this.hx; x.hy = this.hy; x.hz = this.hz;
+      // the hawk is drawn through the breath transform: put it in sim space so it lands on the ray
+      x.hx = this.cx0 + (this.hx - this.cx2) / this.sc;
+      x.hy = this.cy0 + (this.hy - this.cy2) / this.sc;
+      x.hz = this.cz0 + (this.hz - this.cz2) / this.sc;
       x.kPred = (8 + 34 * grip) * this.hawkOn;
       x.rPred = 5 + 5 * grip;
       if (grip > 0.5 && this.pinchPrev <= 0.5) {
@@ -232,11 +243,11 @@ class MurmurationWorld implements World {
       if (sp > 1.1 && t - this.tFlick > 1.3) {
         this.tFlick = t;
         this.waveT = t; this.waveK = 18 + 14 * Math.min(1, (sp - 1.1) / 1.2);
-        x.wx = this.hx; x.wy = this.hy; x.wz = this.hz;
+        x.wx = x.hx; x.wy = x.hy; x.wz = x.hz;
         this.place(this.hx, this.hy, this.hz);
         this.ctx.audio.emit({ type: 'shock', intensity: Math.min(1, 0.4 + (sp - 1.1) * 0.5), position: this.ev });
       }
-      packOne(this.hawkData, 0, this.hx, this.hy, this.hz, this.hvx, this.hvy, this.hvz);
+      packOne(this.hawkData, 0, x.hx, x.hy, x.hz, this.hvx, this.hvy, this.hvz);
       this.hawk.buf.needsUpdate = true;
     } else {
       x.kPred = 0; x.hy = -100;
@@ -255,14 +266,59 @@ class MurmurationWorld implements World {
     }
   }
 
+  /**
+   * Zero-lag layer on top of the (2-3 s lagged) boid sim: every frame, from
+   * the eased breath level. Inhale: the drawn flock contracts to 72 % about
+   * its centre, the centre glides towards the zenith axis and 4 m closer,
+   * edges glow warm at the top. Exhale: it widens to 130 %, drifts 5 m away
+   * and out towards the edges, and a ring of light travels out across the sky.
+   */
+  private breathLayer(dt: number, b: BreathFrame): void {
+    const l = Math.max(0, Math.min(1, b.level));
+    this.e = l * l * (3 - 2 * l);
+    const e = this.e;
+    this.sc = 1.3 - 0.58 * e;
+    const an = this.an;
+    if (an.count) {
+      const k = 1 - Math.exp(-dt / 1.5);
+      this.cx0 += (an.cx - this.cx0) * k; this.cy0 += (an.cy - this.cy0) * k; this.cz0 += (an.cz - this.cz0) * k;
+    }
+    const pull = 1 - 0.65 * e;
+    this.cx2 = this.cx0 * pull; this.cz2 = this.cz0 * pull;
+    this.cy2 = this.cy0 + 5 - 9 * e;
+    this.glow += (smooth01(0.55, 1, l) - this.glow) * (1 - Math.exp(-dt / 0.4));
+    // exhale ring: from the zenith out to the edge of view over the exhale
+    if (b.phase === 'exhale') {
+      const pp = Math.max(0, Math.min(1, b.phaseProgress));
+      this.ring = 0.08 + 1.25 * pp * pp * (3 - 2 * pp);
+      this.ringA += (Math.sin(Math.PI * Math.min(1, pp * 1.1)) - this.ringA) * (1 - Math.exp(-dt / 0.3));
+    } else {
+      this.ringA *= Math.exp(-dt / 0.6);
+    }
+  }
+
+  private setXform(u: Record<string, { value: unknown }>): void {
+    (u.uC.value as Vector3).set(this.cx0, this.cy0, this.cz0);
+    (u.uC2.value as Vector3).set(this.cx2, this.cy2, this.cz2);
+    u.uScale.value = this.sc;
+  }
+
   /** Slow evolution: sun sets, palette shifts, ink birds turn moonlit silver; trails. */
   private look(t: number, evo: number, b: BreathFrame): void {
     const su = this.sky.mat.uniforms, bu = this.birds.mat.uniforms, hu = this.hawk.mat.uniforms;
     skyPalette(evo, su);
     su.uTime.value = t;
-    su.uLevel.value = this.g;
+    su.uLevel.value = this.e;
+    su.uGlow.value = this.glow;
+    su.uRing.value = this.ring;
+    su.uRingA.value = this.ringA;
     su.uShimmer.value = this.jitter;
     const night = smooth01(0.62, 0.95, evo);
+    this.setXform(bu);
+    this.setXform(hu);
+    bu.uSpread.value = Math.max(3, this.an.spread);
+    bu.uGlow.value = this.glow;
+    (bu.uGlowCol.value as Color).setRGB(0.75 - 0.15 * night, 0.48 + 0.2 * night, 0.28 + 0.55 * night);
     su.uNight.value = night;
     // sun: low on one edge of the view, sinking below the edge by ~60 % of the world
     const el = 0.75 - 0.95 * evo, az = 0.35 * evo;
@@ -273,7 +329,7 @@ class MurmurationWorld implements World {
     const col = bu.uColor.value as Color;
     col.setRGB(0.012 + 0.26 * night, 0.01 + 0.29 * night, 0.022 + 0.38 * night);
     bu.uAlpha.value = 0.95 - 0.2 * night;
-    bu.uTrail.value = 1.2 + 3.5 * evo + 1.5 * (1 - this.g);
+    bu.uTrail.value = 1.0 + 3.0 * evo + 3.0 * (1 - this.e) + 2.0 * Math.max(0, -b.velocity);
     bu.uTrailA.value = 0.14 + 0.12 * evo + 0.1 * this.jitter;
     bu.uFlap.value = 9 + 4 * Math.min(1, Math.abs(b.velocity) * 2) + 6 * this.jitter;
     bu.uTime.value = t;

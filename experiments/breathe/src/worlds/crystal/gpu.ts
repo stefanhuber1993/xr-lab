@@ -19,8 +19,8 @@ import { CAP, CELL, GRID, ORIGIN, SIM, V2_SCALE } from './params.js';
 
 const WG = 64;
 /** Verlet list radius (rc + skin) and slots per atom (slot 0 = count). */
-const RL = SIM.rc + 0.4;
-const MAXNB = 144;
+const RL = SIM.rc + 0.5;
+const MAXNB = 160;
 const NCELL = GRID * GRID * GRID;
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 

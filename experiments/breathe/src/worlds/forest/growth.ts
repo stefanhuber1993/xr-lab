@@ -20,7 +20,9 @@ export const STAGE_NAMES = ['empty', 'grow', 'bloom', 'dissolve'];
 
 /** Tunables (seconds / breaths). */
 export const P = {
-  breathsToGrow: 11, // full inhales (level swing ~1) for one tree
+  breathsToGrow: 10, // full inhales (level swing ~1) for one tree
+  restGrowth: 0.025, // level-units per second of slow growth outside inhales (never static)
+  bloomWait: 12, // s: a finished tree waits at most this long for the top of an inhale to bloom
   bloomTime: 14,
   dissolveDelayPerDepth: 1.0, // tips go first, the trunk last
   dissolveJitter: 1.5,
@@ -59,6 +61,10 @@ export class ForestSim {
   readonly count = new Uint16Array(SLOTS);
   readonly angle = new Float32Array(SLOTS);
   readonly top = new Float32Array(SLOTS * 3);
+  /** Tree axis per slot: root x, y, z and trunk slope (dx/dy, dz/dy). */
+  readonly root = new Float32Array(SLOTS * 3);
+  readonly slope = new Float32Array(SLOTS * 2);
+  private prevPhase = 'hold';
   private readonly stageT = new Float32Array(SLOTS); // time when stage began / rest end
   private readonly dissolveDur = new Float32Array(SLOTS);
   private readonly dissolveNotes = new Uint8Array(SLOTS);
@@ -143,6 +149,8 @@ export class ForestSim {
     const lean = 0.22 + rnd() * 0.15;
     let dx = -Math.cos(ang) * lean + (rnd() - 0.5) * 0.1, dy = 1, dz = -Math.sin(ang) * lean + (rnd() - 0.5) * 0.1;
     let n = Math.hypot(dx, dy, dz); dx /= n; dy /= n; dz /= n;
+    this.root[s * 3] = rx; this.root[s * 3 + 1] = ry; this.root[s * 3 + 2] = rz;
+    this.slope[s * 2] = dx / dy; this.slope[s * 2 + 1] = dz / dy;
     const L0 = 1.3 + rnd() * 0.4;
     const R0 = 0.05 + rnd() * 0.02;
     const spreadMin = (24 + rnd() * 6) * Math.PI / 180, spreadMax = spreadMin + (8 + rnd() * 6) * Math.PI / 180;
@@ -232,7 +240,7 @@ export class ForestSim {
     this.bloom[s] = 0;
     this.dissolveT0[s] = 1e6;
     this.stage[s] = Stage.Grow;
-    this.stageT[s] = t;
+    this.stageT[s] = 1e9; // set to the completion time once fully grown
     this.pendCount[s] = 0;
     this.pendDepth[s] = 0;
     // last mote gone: max delay + jitter + mote life
@@ -251,7 +259,10 @@ export class ForestSim {
     this.prevLevel = b.level;
     if (b.phase !== 'inhale' || rise < 0) rise = 0;
     const dn = b.depth > 0 ? Math.min(b.depth / 12, 1.5) : 0.6;
-    const drive = rise * (0.6 + 0.7 * dn);
+    const drive = rise * (0.6 + 0.7 * dn) + (b.phase === 'inhale' ? 0 : P.restGrowth * dt);
+    // top of an inhale: the moment finished trees burst into bloom
+    const topOfBreath = this.prevPhase === 'inhale' && b.phase !== 'inhale';
+    this.prevPhase = b.phase;
     let canopyRate = 0;
 
     for (let s = 0; s < SLOTS; s++) {
@@ -265,7 +276,8 @@ export class ForestSim {
         this.age[s] = Math.min(this.age[s] + dA, this.maxAge[s]);
         canopyRate += dA / this.maxAge[s];
         this.collectSplits(s);
-        if (this.age[s] >= this.maxAge[s]) {
+        if (this.age[s] >= this.maxAge[s]) this.stageT[s] = Math.min(this.stageT[s], t);
+        if (this.age[s] >= this.maxAge[s] && (topOfBreath || t - this.stageT[s] > P.bloomWait)) {
           this.stage[s] = Stage.Bloom; this.stageT[s] = t;
           const k = s * 3;
           this.audio.emit({ type: 'bloom', intensity: 0.7, degree: [0, 3, 4, 1, 5, 2][s], position: { x: this.top[k], y: this.top[k + 1], z: this.top[k + 2] } });
@@ -301,7 +313,7 @@ export class ForestSim {
 
     // Batched split notes: every interval, the tree with the most pending splits sings once.
     this.splitTimer += dt;
-    if (this.splitTimer >= P.splitEmitInterval) {
+    if (this.splitTimer >= (b.phase === 'inhale' ? P.splitEmitInterval : 1.5)) { // exhale: sparse notes
       let best = -1, bestN = 0;
       for (let s = 0; s < SLOTS; s++) if (this.pendCount[s] > bestN) { bestN = this.pendCount[s]; best = s; }
       if (best >= 0) {
