@@ -1,0 +1,265 @@
+<!--
+  Protein control panel (Horizon kit, dark scheme). Element ids are addressed
+  from src/panel.ts. Sizes are UIKit units; the scene node scales the panel.
+  Plain ASCII only: the bundled font has no Angstrom glyph, so lengths are nm.
+-->
+<style>
+  .panel-root {
+    flex-direction: column;
+    width: 440px;
+  }
+
+  .panel-content {
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 22px;
+    padding-left: 24px;
+    padding-right: 24px;
+    padding-bottom: 10px;
+  }
+
+  .eyebrow {
+    color: #2a6f8a;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+  }
+
+  .eyebrow:dark {
+    color: #5fd4e8;
+  }
+
+  .heading {
+    color: #1c1d20;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .heading:dark {
+    color: #fafaf7;
+  }
+
+  .body {
+    color: #3a3b40;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+
+  .body:dark {
+    color: #dddfe3;
+  }
+
+  .hint {
+    color: #8a5a00;
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  .hint:dark {
+    color: #ffc36b;
+  }
+
+  .row {
+    flex-direction: row;
+    justify-content: space-between;
+  }
+
+  .label {
+    color: #5a5c63;
+    font-size: 18px;
+  }
+
+  .label:dark {
+    color: #9aa0ad;
+  }
+
+  .value {
+    color: #1c1d20;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .value:dark {
+    color: #f0f2f5;
+  }
+
+  .divider {
+    height: 1px;
+    margin-top: 6px;
+    margin-bottom: 6px;
+    background-color: #c8cbd2;
+  }
+
+  .divider:dark {
+    background-color: #3a3f4c;
+  }
+
+  .bench {
+    color: #3a3b40;
+    font-size: 14px;
+  }
+
+  .bench:dark {
+    color: #c3c8d4;
+  }
+
+  .actions {
+    flex-direction: row;
+    gap: 8px;
+    padding-left: 24px;
+    padding-right: 24px;
+    padding-bottom: 12px;
+  }
+
+  .button {
+    justify-content: flex-start;
+    margin-left: 24px;
+    margin-right: 24px;
+    margin-bottom: 18px;
+  }
+
+  .story-body {
+    color: #3a3b40;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .story-body:dark {
+    color: #dddfe3;
+  }
+
+  .nav {
+    flex-direction: row;
+    justify-content: space-between;
+    margin-top: 4px;
+  }
+
+  .section {
+    color: #2a6f8a;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    margin-top: 2px;
+  }
+
+  .section:dark {
+    color: #5fd4e8;
+  }
+
+  .button-label {
+    transform-translate-y: 1px;
+  }
+</style>
+<Panel class="panel-root">
+  <div class="panel-content">
+    <div id="story-eyebrow" class="eyebrow">1 / 6   MEET TITIN</div>
+    <div id="story-title" class="heading">The spring in your muscles</div>
+    <div id="story-body" class="story-body">-</div>
+    <div id="story-task" class="hint">-</div>
+    <div class="nav">
+      <Button id="back-button" variant="secondary">
+        <ButtonIcon>
+          <ChevronLeft></ChevronLeft>
+        </ButtonIcon>
+        <ButtonLabel class="button-label">Back</ButtonLabel>
+      </Button>
+      <Button id="next-button">
+        <ButtonLabel class="button-label">Next</ButtonLabel>
+        <ButtonIcon>
+          <ChevronRight></ChevronRight>
+        </ButtonIcon>
+      </Button>
+    </div>
+    <div class="divider"></div>
+    <div id="val-held" class="body">Pinch or squeeze near a bead</div>
+    <div class="row">
+      <div class="label">Pulling force</div>
+      <div id="val-force" class="value">-</div>
+    </div>
+    <div class="row">
+      <div class="label">Extension</div>
+      <div id="val-extension" class="value">-</div>
+    </div>
+    <div class="row">
+      <div class="label">Folded contacts Q</div>
+      <div id="val-q" class="value">-</div>
+    </div>
+    <div class="row">
+      <div class="label">Thermal energy</div>
+      <div id="val-temp" class="value">-</div>
+    </div>
+    <div class="row">
+      <div class="label">Simulation</div>
+      <div id="val-backend" class="value">-</div>
+    </div>
+  </div>
+  <div class="actions">
+    <Button id="pull-button">
+      <ButtonIcon>
+        <Play></Play>
+      </ButtonIcon>
+      <ButtonLabel id="pull-label" class="button-label">AFM pull</ButtonLabel>
+    </Button>
+    <Button id="reset-button" variant="secondary">
+      <ButtonIcon>
+        <RotateCcw></RotateCcw>
+      </ButtonIcon>
+      <ButtonLabel class="button-label">Reset</ButtonLabel>
+    </Button>
+    <Button id="bench-button" variant="secondary">
+      <ButtonIcon>
+        <Gauge></Gauge>
+      </ButtonIcon>
+      <ButtonLabel class="button-label">Benchmark</ButtonLabel>
+    </Button>
+  </div>
+  <div class="actions">
+    <Button id="cool-button" variant="secondary">
+      <ButtonIcon>
+        <Snowflake></Snowflake>
+      </ButtonIcon>
+      <ButtonLabel class="button-label">Cooler</ButtonLabel>
+    </Button>
+    <Button id="warm-button" variant="secondary">
+      <ButtonIcon>
+        <Flame></Flame>
+      </ButtonIcon>
+      <ButtonLabel class="button-label">Warmer</ButtonLabel>
+    </Button>
+  </div>
+  <div class="actions">
+    <Button id="smooth-button" variant="secondary">
+      <ButtonIcon>
+        <Waves></Waves>
+      </ButtonIcon>
+      <ButtonLabel id="smooth-label" class="button-label">Smooth: on</ButtonLabel>
+    </Button>
+    <Button id="push-button" variant="secondary">
+      <ButtonIcon>
+        <Hand></Hand>
+      </ButtonIcon>
+      <ButtonLabel id="push-label" class="button-label">Hand push: on</ButtonLabel>
+    </Button>
+  </div>
+  <div class="panel-content">
+    <div id="bench-0" class="bench">Benchmark: not run yet</div>
+    <div id="bench-1" class="bench">-</div>
+    <div id="bench-2" class="bench">-</div>
+    <div id="bench-3" class="bench">-</div>
+    <div id="bench-4" class="bench">-</div>
+    <div id="bench-5" class="bench">-</div>
+  </div>
+  <Button id="xr-button" class="button">
+    <ButtonIcon>
+      <RectangleGoggles></RectangleGoggles>
+    </ButtonIcon>
+    <ButtonLabel class="button-label">Enter XR</ButtonLabel>
+  </Button>
+  <Button id="exit-button" class="button" style="display: none">
+    <ButtonIcon>
+      <LogIn></LogIn>
+    </ButtonIcon>
+    <ButtonLabel class="button-label">Exit to Browser</ButtonLabel>
+  </Button>
+</Panel>
