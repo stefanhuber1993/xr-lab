@@ -39,6 +39,9 @@ const MAX_PLANES = 24;
 /** Assembly: bead number density of the lammps-live box (1500 in 20³ σ³). */
 const ASSEMBLY_N = 1500;
 const ASSEMBLY_DENSITY = 1500 / 8000;
+/** Assembly box: at most this far from you horizontally (m), and up to shoulder height. */
+const ASSEMBLY_HALF = 1.25;
+const SHOULDER_DROP = 0.25;
 /** Sheet: hex lattice and number of periodic copies per side (2 → 5×5 tiles). */
 const SHEET_COLS = 24, SHEET_ROWS = 24, SHEET_A = 0.8, SHEET_IMG = 2;
 
@@ -121,6 +124,7 @@ export class MembraneSystem extends createSystem({
     this.view = new BeadView();
     this.world.createTransformEntity(this.view.frame);
     this.world.createTransformEntity(this.view.dome);
+    this.world.createTransformEntity(this.view.cage);
     this.sim.external = (s, frac) => this.applyExternal(s, frac);
     void requestComputeDevice().then((d) => {
       if (d) this.gpu = new GpuMembrane(d);
@@ -180,6 +184,7 @@ export class MembraneSystem extends createSystem({
     }
     const vr = scene === SceneId.sheet;
     this.view.dome.visible = vr;
+    if (scene !== SceneId.assembly) this.view.setCage(0, 0, 0, 0, 0, 0);
     this.view.setFog(vr, 2.5, 9);
     sim.inertia = def.inertia;
     this.radius = def.drawDiameter / 2;
@@ -212,10 +217,11 @@ export class MembraneSystem extends createSystem({
           x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); z0 = Math.min(z0, cz); z1 = Math.max(z1, cz); y1 = Math.max(y1, cy);
         }
       }
-      x0 = Math.max(x0, this.eye.x - 3.5); x1 = Math.min(x1, this.eye.x + 3.5);
-      z0 = Math.max(z0, this.eye.z - 3.5); z1 = Math.min(z1, this.eye.z + 3.5);
-      y1 = Math.min(Math.max(y1, 1.8), 2.8);
     }
+    // A cage around you, not the whole room: ±1.25 m and up to the shoulders.
+    x0 = Math.max(x0, this.eye.x - ASSEMBLY_HALF); x1 = Math.min(x1, this.eye.x + ASSEMBLY_HALF);
+    z0 = Math.max(z0, this.eye.z - ASSEMBLY_HALF); z1 = Math.min(z1, this.eye.z + ASSEMBLY_HALF);
+    y1 = Math.min(Math.max(y1, 1.0), Math.max(1.0, this.eye.y - SHOULDER_DROP));
     const m = 0.05;
     x0 += m; x1 -= m; z0 += m; z1 -= m;
     const y0 = 0.02;
@@ -227,13 +233,14 @@ export class MembraneSystem extends createSystem({
     const o = e.getVectorView(MembraneSim, 'origin');
     o[0] = x0; o[1] = y0; o[2] = z0;
     e.setValue(MembraneSim, 'yaw', 0);
-    // Without a room scan the box itself is the wall (nothing would stop the gas otherwise).
+    // The box is always a wall (it is smaller than the room); scanned planes still apply too.
     const half = Math.max(x1 - x0, z1 - z0) / 2;
     this.boxPlanes = virtualBox((x0 + x1) / 2, (z0 + z1) / 2, half, y1).map((p, k) => {
       // virtualBox is square; make the side walls match the real extents
       if (k === 2) p.c[0] = x0; if (k === 3) p.c[0] = x1; if (k === 4) p.c[2] = z0; if (k === 5) p.c[2] = z1;
       return p;
     });
+    this.view.setCage(x0, y0, z0, x1, y1, z1);
   }
 
   /** Patch: in front of the viewer, facing them. Sheet: centred on the viewer at waist height. */
@@ -321,7 +328,7 @@ export class MembraneSystem extends createSystem({
   }
 
   private planesToLocal(): void {
-    const list = this.sceneId === SceneId.assembly && this.realPlanes === 0 ? this.worldPlanes.concat(this.boxPlanes) : this.worldPlanes;
+    const list = this.sceneId === SceneId.assembly ? this.boxPlanes.concat(this.worldPlanes) : this.worldPlanes;
     const inv = 1 / this.sigmaM;
     let k = 0;
     for (const w of list) {

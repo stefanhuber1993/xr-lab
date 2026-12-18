@@ -40,3 +40,6 @@ An AR replica of the user's lammps-live MesoMem demos (https://github.com/stefan
 - The UIKit font has no −, ·, –, ζ, ₀, τ glyphs: use ASCII.
 - Dev port 8083 (8081 is event-horizon's).
 - Not yet seen in the headset. The new shader was not visually checked after the rewrite (the Mac was overloaded).
+
+- Assembly box shrunk (user: overwhelming): ±1.25 m around the user horizontally, top at eye − 0.25 m (shoulders), min 1 m; always a wall, drawn as faint edges (`view.cage`). Bead σ adapts to the smaller volume.
+- Panel handle: short horizontal bar (7 cm) under the panel, panel child at y 0.315 so they don't overlap.

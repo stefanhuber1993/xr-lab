@@ -14,6 +14,10 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  BoxGeometry,
+  EdgesGeometry,
+  LineBasicMaterial,
+  LineSegments,
   BackSide,
   SphereGeometry,
   Quaternion,
@@ -170,6 +174,11 @@ export class BeadView {
   readonly frame = new Group();
   /** Opaque backdrop for the "VR" sheet scene (hides passthrough). World space, not in `frame`. */
   readonly dome: Mesh;
+  /** Faint edges of the Assembly box (world space). */
+  readonly cage = new LineSegments(
+    new EdgesGeometry(new BoxGeometry(1, 1, 1)),
+    new LineBasicMaterial({ color: 0x9ab4e0, transparent: true, opacity: 0.35 }),
+  );
   private readonly material: ShaderMaterial;
   private readonly near: Layer;
   private readonly far: Layer;
@@ -211,6 +220,17 @@ export class BeadView {
     this.dome.renderOrder = -10;
     this.dome.frustumCulled = false;
     this.dome.visible = false;
+    this.cage.name = 'assembly-cage';
+    this.cage.visible = false;
+  }
+
+  /** Show the box [x0,x1]×[y0,y1]×[z0,z1] (world m); a zero-size box hides it. */
+  setCage(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+    const on = x1 > x0;
+    this.cage.visible = on;
+    if (!on) return;
+    this.cage.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    this.cage.scale.set(x1 - x0, y1 - y0, z1 - z0);
   }
 
   /** Sphere tessellation of the main copy (images always use the coarse one). */
