@@ -7,6 +7,7 @@
   .eyebrow { color: #f5b041; font-size: 14px; font-weight: 700; letter-spacing: 1.4px; }
   .heading { color: #fafaf7; font-size: 32px; font-weight: 700; line-height: 38px; }
   .body { color: #dddfe3; font-size: 18px; line-height: 25px; }
+  .status { color: #f5b041; font-size: 16px; line-height: 22px; margin-top: 6px; }
   .row { flex-direction: row; gap: 10px; padding-left: 22px; padding-right: 22px; padding-bottom: 14px; }
   .button { justify-content: flex-start; margin-left: 22px; margin-right: 22px; margin-bottom: 14px; }
   .chip { flex-grow: 1; justify-content: center; }
@@ -16,15 +17,22 @@
   <div class="panel-content">
     <div class="eyebrow">XR LAB - GRAVITY</div>
     <div class="heading">Event Horizon</div>
-    <div class="body">Open hand: sweep the stardust.</div>
+    <div class="body">Open hand: sweep the stardust, flick planets.</div>
     <div class="body">Pinch the air: a gravity well in your fingers.</div>
-    <div class="body">Pinch a planet or hole: grab and throw.</div>
-    <div class="body">Pinch with both hands close: forge a black hole.</div>
+    <div class="body">Pinch a planet or hole: grab it, throw it gently.</div>
+    <div class="body">Both hands pinch close: forge a black hole.</div>
+    <div class="body">Fist: move the system. Two fists: turn, scale.</div>
+    <div id="room-status" class="status">Room: -</div>
   </div>
   <div class="row">
+    <Button id="btn-solar" class="chip" variant="secondary"><ButtonLabel>Solar</ButtonLabel></Button>
+    <Button id="btn-hole" class="chip" variant="secondary"><ButtonLabel>Black hole</ButtonLabel></Button>
     <Button id="btn-galaxy" class="chip" variant="secondary"><ButtonLabel>Galaxy</ButtonLabel></Button>
+  </div>
+  <div class="row">
     <Button id="btn-binary" class="chip" variant="secondary"><ButtonLabel>Binary</ButtonLabel></Button>
     <Button id="btn-nebula" class="chip" variant="secondary"><ButtonLabel>Nebula</ButtonLabel></Button>
+    <Button id="btn-recenter" class="chip" variant="secondary"><ButtonLabel>Recenter</ButtonLabel></Button>
   </div>
   <Button id="xr-button" class="button">
     <ButtonIcon><RectangleGoggles></RectangleGoggles></ButtonIcon>

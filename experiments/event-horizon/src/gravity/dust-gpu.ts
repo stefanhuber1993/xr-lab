@@ -46,10 +46,11 @@ struct U {
   h0: vec4u,     // n, sub, nSrc, nCol
   h1: vec4u,     // nPlane, nWave, frame, 0
   h2: vec4f,     // dt, drag, vmax, restitution
-  h3: vec4f,     // heatDecay, hand0R, hand1R, halo v0²
+  h3: vec4f,     // heatDecay, hand0R, hand1R, 0
   hb0: vec4f,    // hand0 centre, w = hand0 collider count
   hb1: vec4f,
   home: vec4f,
+  field: vec4f,  // halo v0², tether radius, tether k, 0
   src: array<vec4f, ${MAX_SOURCES * SRC_VEC4}>,
   col: array<vec4f, ${MAX_COLLIDERS}>,
   colVel: array<vec4f, ${MAX_COLLIDERS}>,
@@ -135,7 +136,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       }
     }
     let dh = P.home.xyz - x;
-    a += dh * (P.h3.w / (dot(dh, dh) + ${HALO_RC * HALO_RC}));
+    let rh2 = dot(dh, dh);
+    a += dh * (P.field.x / (rh2 + ${HALO_RC * HALO_RC}));
+    let rh = sqrt(rh2);
+    if (rh > P.field.y) { a += dh * (P.field.z * (rh - P.field.y) / rh); }
     v += a * dt;
     v *= 1.0 - P.h2.y * dt;
     let sp2 = dot(v, v);
@@ -221,7 +225,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   dust[2u * i] = vec4f(x, heat);
   dust[2u * i + 1u] = vec4f(v, q.w);
   let r01 = clamp((x - BMIN) / BSIZE, vec3f(0.0), vec3f(1.0));
-  packed[i] = vec2u(pack2x16unorm(r01.xy), pack2x16unorm(vec2f(r01.z, clamp(heat, 0.0, 1.0))));
+  // Brightness channel: impact heat, or speed (fast inner-disk dust glows hot).
+  let glow = max(heat, smoothstep(0.22, 0.75, length(v)) * 0.75);
+  packed[i] = vec2u(pack2x16unorm(r01.xy), pack2x16unorm(vec2f(r01.z, clamp(glow, 0.0, 1.0))));
 }
 `;
 

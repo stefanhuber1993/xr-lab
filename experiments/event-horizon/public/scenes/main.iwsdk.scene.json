@@ -15,8 +15,16 @@
         "id": "hero",
         "role": "hero",
         "projection": "perspective",
-        "position": [0, 1.6, 0.3],
-        "target": [0, 1.25, -0.75],
+        "position": [
+          0,
+          1.6,
+          0.3
+        ],
+        "target": [
+          0,
+          1.25,
+          -0.75
+        ],
         "fov": 60
       }
     ]
@@ -27,7 +35,7 @@
       "name": "Gravity Field",
       "components": {
         "GravityField": {
-          "scenario": "galaxy",
+          "scenario": "solar",
           "resetCount": 0,
           "backend": "auto",
           "particles": 65536,
@@ -37,17 +45,36 @@
           "roomDim": 0.5,
           "pointSize": 0.0035,
           "sound": true,
-          "center": [0, 1.25, -0.75]
+          "origin": [
+            0,
+            1.25,
+            -0.75
+          ],
+          "yaw": 0,
+          "scale": 1,
+          "recenterCount": 0,
+          "showPlanes": false
         }
       }
     },
     {
       "id": "welcome-panel",
       "name": "Welcome Panel",
-      "content": { "type": "asset", "asset": "welcome-panel" },
+      "content": {
+        "type": "asset",
+        "asset": "welcome-panel"
+      },
       "transform": {
-        "position": [-0.75, 1.15, -0.4],
-        "rotationDeg": [-10, 55, 0],
+        "position": [
+          -0.75,
+          1.15,
+          -0.4
+        ],
+        "rotationDeg": [
+          -10,
+          55,
+          0
+        ],
         "scale": 0.1
       },
       "components": {

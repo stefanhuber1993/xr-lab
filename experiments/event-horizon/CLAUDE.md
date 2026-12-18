@@ -32,4 +32,12 @@ A meditative, playful gravity sandbox in AR for scientists:
 - Hand wells pull black holes at only 8 % strength. At full strength (equivalence principle) one pinch drags the galaxy centre to your hand.
 - IWSDK's hand visual is alpha 0 but writes depth: in AR it occludes dust correctly behind your real hand. Keep it.
 - The emulator: WebGPU works in the headless managed browser (about 1 ms GPU round trip on the Mac).
-- Open: not yet measured on the Quest 3 (fps, statGpuMs). It needs the headset worn once, because the Guardian dialog blocks automation. Plane detection is untested on a scanned room.
+- Simulation in a LOCAL frame: world = origin + Ry(yaw)·scale·local, stored in GravityField (origin, yaw, scale), drawn by one Group (`view.frame`). Hands and planes are converted to local each frame, so moving or scaling the system costs nothing.
+- AR placement: on entering XR (20 frames later, once the head pose is real), on a preset change and on Recenter, the system is placed level in front of the viewer, 0.3 m below the eyes (the black hole only 0.1 m below, 1 m away, for the edge-on lensed view). A fist grabs the system; two fists translate, yaw and scale it about the point between the hands.
+- User feedback 1 (on the Quest):
+  - Walls were 1 m off. The cause was the invisible 4.4 m virtual-box fallback (no planes arrived). The box is gone: without a room scan only the real floor is used, and the panel shows the room status.
+  - Throws were far too fast. Now the throw is 0.35 × the hand speed and is capped at 0.9 × the local escape speed. Flicks are capped at 0.85 ×.
+  - The user wanted a stable solar system and a black-hole showcase. Both are added.
+- The emulator can simulate a scanned room: `dev.emulator.environment: "sunlit_living_room"` in iwsdk.config.json gives 15 XRPlanes. Set `showPlanes` to draw them and log their geometry. The plane conversion matched the room.
+- Solar tuning: with r ∝ √a, Venus and Earth were 1.5 cm apart and collided, and Mercury fell into the Sun. Now r = 0.12 m·a^0.45 with smaller inner planets, and drag is set per preset (solar 0.0003/s). All 8 planets survive 60 s; Mars wanders (Jupiter is too close in the compressed model).
+- Open: not yet measured on the Quest 3 (fps, statGpuMs). Plane detection on the real room is unverified; the panel now shows the room status.

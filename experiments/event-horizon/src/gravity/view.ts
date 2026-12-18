@@ -48,7 +48,7 @@ float hash(float n) { return fract(sin(n) * 43758.5453123); }
 void main() {
   vec3 wp = uBMin + packed.xyz * uBSize;
   float heat = packed.w;
-  vec3 pv = (viewMatrix * vec4(wp, 1.0)).xyz;
+  vec3 pv = (modelViewMatrix * vec4(wp, 1.0)).xyz;
   float mag = 1.0;
   bool lensed = false;
   if (uLens > 0.5) {
@@ -56,7 +56,7 @@ void main() {
     vec3 dP = pv / Ds;
     for (int k = 0; k < 4; k++) {
       if (k >= uNBH) break;
-      vec3 bv = (viewMatrix * vec4(uBH[k].xyz, 1.0)).xyz;
+      vec3 bv = (modelViewMatrix * vec4(uBH[k].xyz, 1.0)).xyz;
       float Dl = length(bv);
       if (Ds <= Dl + uBH[k].w) continue;          // in front of the lens: unaffected
       vec3 dB = bv / Dl;
@@ -164,10 +164,17 @@ void main() {
 const PLANET_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uFlash;
+uniform float uStar;
 varying vec3 vN;
 varying vec3 vV;
 void main() {
   float ndv = max(dot(normalize(vN), normalize(vV)), 0.0);
+  if (uStar > 0.5) {
+    // A star: bright core, limb darkening towards a warm rim.
+    vec3 c = mix(uColor * 1.2, vec3(1.0, 0.97, 0.9) * 1.6, pow(ndv, 1.5));
+    gl_FragColor = vec4(c + uFlash, 1.0);
+    return;
+  }
   float band = 0.5 + 0.5 * sin(vN.y * 9.0);
   vec3 c = uColor * (0.25 + 0.55 * ndv + 0.15 * band);
   c += pow(1.0 - ndv, 3.0) * vec3(1.0, 0.95, 0.85) * 0.9;
@@ -209,12 +216,12 @@ class HoleVisual {
     this.group.add(this.shadow, this.ring);
     this.group.visible = false;
   }
-  set(x: number, y: number, z: number, horizon: number, flash: number, time: number, grow: number): void {
+  set(x: number, y: number, z: number, horizon: number, flash: number, time: number, grow: number, sc: number): void {
     this.group.visible = true;
     this.group.position.set(x, y, z);
     const shadowR = horizon * 2.2 * grow;
     this.shadow.scale.setScalar(shadowR);
-    this.ringMat.uniforms.uScale.value = shadowR * 2.6;
+    this.ringMat.uniforms.uScale.value = shadowR * 2.6 * sc;
     this.ringMat.uniforms.uTime.value = time;
     this.ringMat.uniforms.uFlash.value = flash;
   }
@@ -226,7 +233,7 @@ class PlanetVisual {
   readonly haloMat: ShaderMaterial;
   constructor(sphere: SphereGeometry, quad: PlaneGeometry) {
     this.mat = new ShaderMaterial({
-      uniforms: { uColor: { value: new Color() }, uFlash: { value: 0 } },
+      uniforms: { uColor: { value: new Color() }, uFlash: { value: 0 }, uStar: { value: 0 } },
       vertexShader: PLANET_VERT,
       fragmentShader: PLANET_FRAG,
     });
@@ -245,7 +252,10 @@ class PlanetVisual {
 }
 
 export class GravityView {
+  /** Scene root: the veil (room-fixed) and the system frame. */
   readonly root = new Group();
+  /** The system's local frame: placed, turned and scaled in the room. */
+  readonly frame = new Group();
   readonly dustMat: ShaderMaterial;
   readonly dustMat2: ShaderMaterial;
   readonly veilMat: MeshBasicMaterial;
@@ -255,7 +265,7 @@ export class GravityView {
   private readonly planets: PlanetVisual[] = [];
   private readonly wells: { mesh: Mesh; mat: ShaderMaterial }[] = [];
   private readonly bh = Array.from({ length: 4 }, () => new Vector4());
-  private readonly tmpColor = new Color();
+
 
   constructor() {
     const sphere = new SphereGeometry(1, 32, 16);
@@ -284,7 +294,7 @@ export class GravityView {
       const pts = new Points(this.geom, mat);
       pts.frustumCulled = false;
       pts.renderOrder = order;
-      this.root.add(pts);
+      this.frame.add(pts);
     }
 
     // Darkens the passthrough so the dust glows (alpha only matters in AR).
@@ -292,17 +302,17 @@ export class GravityView {
     const veil = new Mesh(new SphereGeometry(40, 16, 8), this.veilMat);
     veil.renderOrder = -10;
     veil.frustumCulled = false;
-    this.root.add(veil);
+    this.root.add(veil, this.frame);
 
     for (let k = 0; k < 5; k++) {
       const h = new HoleVisual(sphere, quad, black);
       this.holes.push(h);
-      this.root.add(h.group);
+      this.frame.add(h.group);
     }
-    for (let k = 0; k < 8; k++) {
+    for (let k = 0; k < 10; k++) {
       const p = new PlanetVisual(sphere, quad);
       this.planets.push(p);
-      this.root.add(p.group);
+      this.frame.add(p.group);
     }
     for (let k = 0; k < 2; k++) {
       const mat = additive(new ShaderMaterial({
@@ -315,7 +325,7 @@ export class GravityView {
       mesh.renderOrder = 3;
       mesh.visible = false;
       this.wells.push({ mesh, mat });
-      this.root.add(mesh);
+      this.frame.add(mesh);
     }
   }
 
@@ -333,16 +343,17 @@ export class GravityView {
   }
 
   update(
-    bodies: readonly Body[], time: number, opts: { size: number; pixelScale: number; lensing: boolean; dim: number },
+    bodies: readonly Body[], time: number, opts: { size: number; pixelScale: number; lensing: boolean; dim: number; scale: number },
     wells: readonly { x: number; y: number; z: number; strength: number }[],
     forge: { x: number; y: number; z: number; horizon: number; on: boolean },
   ): void {
     const u = this.dustMat.uniforms;
-    u.uSize.value = opts.size;
+    const sc = opts.scale;
+    u.uSize.value = opts.size * sc;
     u.uPixelScale.value = opts.pixelScale;
     u.uLens.value = opts.lensing ? 1 : 0;
     const u2 = this.dustMat2.uniforms;
-    u2.uSize.value = opts.size;
+    u2.uSize.value = opts.size * sc;
     u2.uPixelScale.value = opts.pixelScale;
     u2.uLens.value = opts.lensing ? 1 : 0;
     this.veilMat.opacity = opts.dim;
@@ -353,31 +364,34 @@ export class GravityView {
       if (!b.alive) continue;
       const grow = Math.min(1, 0.3 + b.age * 1.5);
       if (b.kind === 'bh' && nh < 4) {
-        this.holes[nh].set(b.x[0], b.x[1], b.x[2], b.radius, b.flash, time, grow);
-        this.bh[nh].set(b.x[0], b.x[1], b.x[2], b.radius);
+        this.holes[nh].set(b.x[0], b.x[1], b.x[2], b.radius, b.flash, time, grow, sc);
+        this.bh[nh].set(b.x[0], b.x[1], b.x[2], b.radius * sc);
         nh++;
-      } else if (b.kind === 'planet' && np < 8) {
+      } else if (b.kind !== 'bh' && np < 10) {
         const p = this.planets[np++];
+        const star = b.kind === 'star';
         p.group.visible = true;
         p.group.position.set(b.x[0], b.x[1], b.x[2]);
         p.group.children[0].scale.setScalar(b.radius * grow);
-        this.tmpColor.setHSL(b.hue, 0.75, 0.62);
-        p.mat.uniforms.uColor.value.copy(this.tmpColor);
+        p.mat.uniforms.uColor.value.setRGB(b.color[0], b.color[1], b.color[2]);
         p.mat.uniforms.uFlash.value = b.flash * 0.5;
-        p.haloMat.uniforms.uColor.value.copy(this.tmpColor);
+        p.mat.uniforms.uStar.value = star ? 1 : 0;
+        p.haloMat.uniforms.uColor.value.setRGB(b.color[0], b.color[1], b.color[2]);
         p.haloMat.uniforms.uFlash.value = b.flash;
-        p.haloMat.uniforms.uScale.value = b.radius * 4;
+        p.haloMat.uniforms.uStrength.value = star ? 1.4 : 0.5;
+        // Small planets get a relatively larger glow so you can find (and grab) them.
+        p.haloMat.uniforms.uScale.value = (star ? b.radius * 5 : Math.max(b.radius * 4, 0.035)) * sc;
       }
     }
     let nLens = nh;
     if (forge.on) {
-      this.holes[4].set(forge.x, forge.y, forge.z, forge.horizon, 0.5 + 0.5 * Math.sin(time * 12), time, 1);
-      if (nLens < 4) this.bh[nLens++].set(forge.x, forge.y, forge.z, forge.horizon);
+      this.holes[4].set(forge.x, forge.y, forge.z, forge.horizon, 0.5 + 0.5 * Math.sin(time * 12), time, 1, sc);
+      if (nLens < 4) this.bh[nLens++].set(forge.x, forge.y, forge.z, forge.horizon * sc);
     } else {
       this.holes[4].group.visible = false;
     }
     for (let k = nh; k < 4; k++) this.holes[k].group.visible = false;
-    for (let k = np; k < 8; k++) this.planets[k].group.visible = false;
+    for (let k = np; k < 10; k++) this.planets[k].group.visible = false;
     u.uNBH.value = nLens;
     u2.uNBH.value = nLens;
 
@@ -388,7 +402,7 @@ export class GravityView {
       if (w && v.mesh.visible) {
         v.mesh.position.set(w.x, w.y, w.z);
         v.mat.uniforms.uStrength.value = 0.25 + 0.75 * w.strength;
-        v.mat.uniforms.uScale.value = 0.03 + 0.05 * w.strength;
+        v.mat.uniforms.uScale.value = (0.03 + 0.05 * w.strength) * sc;
         v.mat.uniforms.uFlash.value = 0.3 * Math.sin(time * 6) * w.strength;
       }
     }

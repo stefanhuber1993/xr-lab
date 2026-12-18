@@ -5,24 +5,44 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import { createSystem, UIKitMLAsset, VisibilityState } from '@iwsdk/core';
+import { createSystem, UIKit, UIKitMLAsset, VisibilityState } from '@iwsdk/core';
 import { GravityField } from './gravity/gravity-component.js';
 
 export class PanelSystem extends createSystem({ fields: { required: [GravityField] } }) {
+  private status: UIKit.Text | null = null;
+  private shown = '';
+  private tick = 0;
+
+  update(): void {
+    if (!this.status || ++this.tick % 30) return;
+    for (const e of this.queries.fields.entities) {
+      const n = e.getValue(GravityField, 'statPlanes') as number;
+      const txt = n > 0 ? `Room: ${n} surfaces from your room scan` : 'Room: floor only (no room scan found)';
+      if (txt !== this.shown) {
+        this.shown = txt;
+        this.status.setProperties({ text: txt });
+      }
+    }
+  }
+
   init(): void {
     const panel = this.world.getSceneObject<UIKitMLAsset>('welcome-panel');
-    for (const name of ['galaxy', 'binary', 'nebula'] as const) {
-      const btn = panel?.getElementById(`btn-${name}`);
-      if (!btn) continue;
-      const onClick = () => {
-        for (const e of this.queries.fields.entities) {
-          e.setValue(GravityField, 'scenario', name);
-          e.setValue(GravityField, 'resetCount', ((e.getValue(GravityField, 'resetCount') as number) ?? 0) + 1);
-        }
-      };
-      btn.addEventListener('click', onClick);
-      this.cleanupFuncs.push(() => btn.removeEventListener('click', onClick));
-    }
+    const bump = (field: 'resetCount' | 'recenterCount', scenario?: string) => {
+      for (const e of this.queries.fields.entities) {
+        if (scenario) e.setValue(GravityField, 'scenario', scenario);
+        e.setValue(GravityField, field, ((e.getValue(GravityField, field) as number) ?? 0) + 1);
+      }
+    };
+    const wire = (id: string, fn: () => void) => {
+      const btn = panel?.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('click', fn);
+      this.cleanupFuncs.push(() => btn.removeEventListener('click', fn));
+    };
+    for (const name of ['solar', 'hole', 'galaxy', 'binary', 'nebula'] as const) wire(`btn-${name}`, () => bump('resetCount', name));
+    wire('btn-recenter', () => bump('recenterCount'));
+    this.status = panel?.getElementById<UIKit.Text>('room-status') ?? null;
+
     const xrButton = panel?.getElementById('xr-button');
     const exitButton = panel?.getElementById('exit-button');
     if (xrButton == null || exitButton == null) {

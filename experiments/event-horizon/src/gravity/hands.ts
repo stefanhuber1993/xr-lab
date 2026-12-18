@@ -12,6 +12,9 @@ import type { Collider } from './bodies.js';
 
 const PINCH_ON_M = 0.022;
 const PINCH_OFF_M = 0.04;
+/** Fist: at least 3 fingertips this close to the palm centre (hysteresis). */
+const FIST_ON_M = 0.055;
+const FIST_OFF_M = 0.07;
 export const N_SPHERES = 26; // 25 joints + palm
 
 /** Sphere radius per joint (m), a little fatter than flesh so dust feels it. */
@@ -35,6 +38,9 @@ export class HandState {
   /** Rising/falling edges, valid for this frame only. */
   pinchStart = false;
   pinchEnd = false;
+  /** Closed fist (or controller squeeze): grabs the whole system. */
+  fist = false;
+  readonly palm = new Float64Array(3);
   readonly pinch = new Float64Array(3);
   readonly pinchVel = new Float64Array(3);
   /** World-space sphere centres (x,y,z,r) and velocities. */
@@ -61,7 +67,7 @@ export class HandTracker {
     sides: readonly ['left', 'right'],
     grips: Record<'left' | 'right', Object3D>,
     getAdapter: (side: 'left' | 'right') => HandAdapterLike | null,
-    getPad: (side: 'left' | 'right') => { pressed: boolean } | null,
+    getPad: (side: 'left' | 'right') => { trigger: boolean; squeeze: boolean } | null,
   ): void {
     for (let k = 0; k < 2; k++) {
       const side = sides[k];
@@ -84,8 +90,15 @@ export class HandTracker {
         h.count = N_SPHERES;
         h.tracked = true;
         h.isController = false;
+        let curled = 0;
+        const fistR = h.fist ? FIST_OFF_M : FIST_ON_M;
+        for (const tip of [9, 14, 19, 24]) {
+          if (Math.hypot(s[tip * 4] - s[100], s[tip * 4 + 1] - s[101], s[tip * 4 + 2] - s[102]) < fistR) curled++;
+        }
+        h.fist = curled >= 3;
+        h.palm[0] = s[100]; h.palm[1] = s[101]; h.palm[2] = s[102];
         const gap = Math.hypot(s[16] - s[36], s[17] - s[37], s[18] - s[38]);
-        h.pinching = gap > 0 && (h.pinching ? gap < PINCH_OFF_M : gap < PINCH_ON_M);
+        h.pinching = !h.fist && gap > 0 && (h.pinching ? gap < PINCH_OFF_M : gap < PINCH_ON_M);
         h.pinch[0] = (s[16] + s[36]) / 2; h.pinch[1] = (s[17] + s[37]) / 2; h.pinch[2] = (s[18] + s[38]) / 2;
       } else {
         const pad = getPad(side);
@@ -95,11 +108,14 @@ export class HandTracker {
           h.count = 1;
           h.tracked = true;
           h.isController = true;
-          h.pinching = pad.pressed;
+          h.fist = pad.squeeze;
+          h.pinching = pad.trigger && !pad.squeeze;
           h.pinch[0] = this.v.x; h.pinch[1] = this.v.y; h.pinch[2] = this.v.z;
+          h.palm[0] = this.v.x; h.palm[1] = this.v.y; h.palm[2] = this.v.z;
         } else {
           h.tracked = false;
           h.pinching = false;
+          h.fist = false;
         }
       }
 

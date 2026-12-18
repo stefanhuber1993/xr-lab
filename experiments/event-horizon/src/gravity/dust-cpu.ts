@@ -62,7 +62,10 @@ export class CpuDustEngine implements DustEngine {
         }
         {
           const hx = F[24] - x, hy = F[25] - y, hz2 = F[26] - z;
-          const g = F[15] / (hx * hx + hy * hy + hz2 * hz2 + HALO_RC * HALO_RC);
+          const rh2 = hx * hx + hy * hy + hz2 * hz2;
+          let g = F[28] / (rh2 + HALO_RC * HALO_RC);
+          const rh = Math.sqrt(rh2);
+          if (rh > F[29]) g += (F[30] * (rh - F[29])) / rh;
           ax += hx * g; ay += hy * g; az += hz2 * g;
         }
         vx += ax * dt; vy += ay * dt; vz += az * dt;
@@ -162,7 +165,10 @@ export class CpuDustEngine implements DustEngine {
       S[o] = x; S[o + 1] = y; S[o + 2] = z; S[o + 3] = heat;
       S[o + 4] = vx; S[o + 5] = vy; S[o + 6] = vz;
       const L = this.latest, l = i * 4;
-      L[l] = px * 65535; L[l + 1] = py * 65535; L[l + 2] = pz * 65535; L[l + 3] = Math.min(1, Math.max(0, heat)) * 65535;
+      const sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      const t = Math.min(1, Math.max(0, (sp - 0.22) / 0.53));
+      const glow = Math.max(heat, t * t * (3 - 2 * t) * 0.75);
+      L[l] = px * 65535; L[l + 1] = py * 65535; L[l + 2] = pz * 65535; L[l + 3] = Math.min(1, Math.max(0, glow)) * 65535;
     }
     this.lastMs = performance.now() - t0;
     this.version++;

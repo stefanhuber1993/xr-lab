@@ -51,7 +51,8 @@
   },
   "dev": {
     "emulator": {
-      "device": "metaQuest3"
+      "device": "metaQuest3",
+      "environment": "sunlit_living_room"
     }
   }
 }

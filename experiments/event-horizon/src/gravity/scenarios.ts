@@ -1,14 +1,25 @@
 /**
- * Initial conditions. Dust state is 8 floats per particle:
- * pos.xyz, heat, vel.xyz, seed.
+ * Initial conditions, in the system's local frame (origin = system centre,
+ * +y = up; the frame is placed level in the room by GravitySystem).
+ * Dust state is 8 floats per particle: pos.xyz, heat, vel.xyz, seed.
  */
 import type { Bodies } from './bodies.js';
 import { HALO_RC, HALO_V0 } from './layout.js';
 
-/** Circular speed² from the halo alone at radius r. */
-const haloV2 = (r: number) => (HALO_V0 * HALO_V0 * r * r) / (r * r + HALO_RC * HALO_RC);
+export interface ScenarioField {
+  /** Isothermal halo v0² (0 = none). */
+  haloV2: number;
+  /** Soft spring beyond this radius pulls strays back. */
+  tetherR: number;
+  tetherK: number;
+  /** Velocity drag, 1/s: slowly feeds black holes; ~0 keeps orbits Keplerian. */
+  drag: number;
+}
 
-type V3 = [number, number, number];
+const HALO_V2 = HALO_V0 * HALO_V0;
+
+/** Circular speed² from a halo alone at radius r. */
+const haloCirc2 = (v02: number, r: number) => (v02 * r * r) / (r * r + HALO_RC * HALO_RC);
 
 /** Small deterministic RNG so a reset always looks the same. */
 function rng(seed: number): () => number {
@@ -26,96 +37,153 @@ function gauss(r: () => number): number {
   return Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(6.2831853 * r());
 }
 
+function put(s: Float32Array, i: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, seed: number): void {
+  const o = i * 8;
+  s[o] = x; s[o + 1] = y; s[o + 2] = z; s[o + 3] = 0;
+  s[o + 4] = vx; s[o + 5] = vy; s[o + 6] = vz; s[o + 7] = seed;
+}
+
 /**
- * A thin two-armed disk in near-circular orbits around mass `gm` at `c`.
- * Orbital speed uses the central mass plus `extraGm` of enclosed mass so
- * a binary's circumbinary disk orbits correctly.
+ * A thin disk in near-circular orbits around mass `gm` at the origin, in the
+ * xz plane. `arms` > 0 seeds logarithmic spiral arms; `pow` shapes the
+ * radial profile (larger = more concentrated inward). `thick` is the scale
+ * height at the outer edge.
  */
 function disk(
-  s: Float32Array, i0: number, i1: number, c: V3, gm: number, rIn: number, rOut: number,
-  r: () => number, arms = 2, tilt = 0, vc: V3 = [0, 0, 0],
+  s: Float32Array, i0: number, i1: number, gm: number, rIn: number, rOut: number,
+  r: () => number, opts: { arms?: number; pow?: number; thick?: number; halo?: number; jitter?: number } = {},
 ): void {
-  const ct = Math.cos(tilt), st = Math.sin(tilt);
+  const arms = opts.arms ?? 0, pow = opts.pow ?? 1.6, thick = opts.thick ?? 0.012, halo = opts.halo ?? 0, jit = opts.jitter ?? 0.006;
   for (let i = i0; i < i1; i++) {
-    // Exponential-ish radial profile between rIn and rOut.
-    const u = r();
-    const rad = rIn + (rOut - rIn) * Math.pow(u, 1.6);
-    const arm = Math.floor(r() * arms);
-    const spiral = Math.log(rad / rIn) * 2.2; // logarithmic spiral
-    const spread = 0.35 + 0.5 * r() * r();
-    const phi = (arm * 2 * Math.PI) / arms + spiral + gauss(r) * spread;
-    const h = gauss(r) * 0.012 * (0.4 + rad / rOut);
-    const x = Math.cos(phi) * rad;
-    let z = Math.sin(phi) * rad, y = h;
-    const vk = Math.sqrt(gm / rad + haloV2(rad)) * (0.97 + 0.04 * r());
-    let vx = -Math.sin(phi) * vk + gauss(r) * 0.006, vz = Math.cos(phi) * vk + gauss(r) * 0.006, vy = gauss(r) * 0.003;
-    // Tilt around x.
-    [y, z] = [y * ct - z * st, y * st + z * ct];
-    [vy, vz] = [vy * ct - vz * st, vy * st + vz * ct];
-    const o = i * 8;
-    s[o] = c[0] + x; s[o + 1] = c[1] + y; s[o + 2] = c[2] + z; s[o + 3] = 0;
-    s[o + 4] = vx + vc[0]; s[o + 5] = vy + vc[1]; s[o + 6] = vz + vc[2]; s[o + 7] = r();
+    const rad = rIn + (rOut - rIn) * Math.pow(r(), pow);
+    let phi = r() * 6.2831853;
+    if (arms > 0) {
+      const arm = Math.floor(r() * arms);
+      phi = (arm * 2 * Math.PI) / arms + Math.log(rad / rIn) * 2.2 + gauss(r) * (0.35 + 0.5 * r() * r());
+    }
+    const y = gauss(r) * thick * (0.4 + (0.6 * rad) / rOut);
+    const vk = Math.sqrt(gm / rad + haloCirc2(halo, rad)) * (0.985 + 0.02 * r());
+    put(s, i, Math.cos(phi) * rad, y, Math.sin(phi) * rad,
+      -Math.sin(phi) * vk + gauss(r) * jit, gauss(r) * jit * 0.5, Math.cos(phi) * vk + gauss(r) * jit, r());
   }
 }
 
-export function loadScenario(name: string, s: Float32Array, n: number, bodies: Bodies, c: V3): void {
+/** Isotropic shell of circular orbits in random planes (a sparse star field). */
+function shell(s: Float32Array, i0: number, i1: number, gm: number, rIn: number, rOut: number, r: () => number, halo = 0): void {
+  for (let i = i0; i < i1; i++) {
+    const rad = rIn + (rOut - rIn) * r();
+    const z = r() * 2 - 1, ph = r() * 6.2831853, q = Math.sqrt(1 - z * z);
+    const nx = q * Math.cos(ph), ny = z, nz = q * Math.sin(ph);
+    // A random direction perpendicular to the radius for the velocity.
+    let tx = -nz, ty = 0, tz = nx;
+    if (Math.abs(ny) > 0.9) { tx = 1; ty = 0; tz = 0; }
+    const tl = Math.hypot(tx, ty, tz);
+    tx /= tl; ty /= tl; tz /= tl;
+    const bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx;
+    const a = r() * 6.2831853;
+    const ux = Math.cos(a) * tx + Math.sin(a) * bx, uy = Math.cos(a) * ty + Math.sin(a) * by, uz = Math.cos(a) * tz + Math.sin(a) * bz;
+    const v = Math.sqrt(gm / rad + haloCirc2(halo, rad));
+    put(s, i, nx * rad, ny * rad, nz * rad, ux * v, uy * v, uz * v, r());
+  }
+}
+
+interface PlanetDef { name: string; au: number; mass: number; radius: number; color: number[] }
+
+/** Mass in solar masses; radius is the drawn size (m), not to scale. */
+const PLANETS: PlanetDef[] = [
+  { name: 'Mercury', au: 0.39, mass: 1.66e-7, radius: 0.004, color: [0.62, 0.6, 0.58] },
+  { name: 'Venus', au: 0.72, mass: 2.45e-6, radius: 0.006, color: [0.97, 0.86, 0.62] },
+  { name: 'Earth', au: 1.0, mass: 3.0e-6, radius: 0.0065, color: [0.3, 0.58, 1.0] },
+  { name: 'Mars', au: 1.52, mass: 3.2e-7, radius: 0.005, color: [0.95, 0.42, 0.25] },
+  { name: 'Jupiter', au: 5.2, mass: 9.5e-4, radius: 0.02, color: [0.92, 0.72, 0.52] },
+  { name: 'Saturn', au: 9.5, mass: 2.86e-4, radius: 0.017, color: [0.96, 0.86, 0.6] },
+  { name: 'Uranus', au: 19.2, mass: 4.4e-5, radius: 0.013, color: [0.58, 0.9, 0.95] },
+  { name: 'Neptune', au: 30.1, mass: 5.15e-5, radius: 0.013, color: [0.32, 0.48, 1.0] },
+];
+
+/** Compressed distances: r = 0.12 m · (a / 1 AU)^0.45. Kepler's laws still hold in the model. */
+const auToM = (au: number) => 0.12 * Math.pow(au, 0.45);
+export const SUN_GM = 0.004;
+
+export function loadScenario(name: string, s: Float32Array, n: number, bodies: Bodies): ScenarioField {
   const r = rng(1234 + name.length);
   bodies.clear();
-  const tilt = 0.3; // lean the disk towards the viewer a little
-  if (name === 'binary') {
-    // Two black holes in a circular orbit; a circumbinary disk around them.
-    // The inspiral drag merges them after about a minute.
+  let field: ScenarioField;
+
+  if (name === 'solar') {
+    // The Sun, eight planets with real mass ratios on circular orbits, the
+    // asteroid belt, the Kuiper belt and a faint shell of comets.
+    bodies.add('star', [0, 0, 0], [0, 0, 0], SUN_GM, 0.11, 0.024, [1.0, 0.82, 0.5]);
+    PLANETS.forEach((p, k) => {
+      const rad = auToM(p.au);
+      const ph = r() * 6.2831853;
+      const v = Math.sqrt(SUN_GM / rad);
+      bodies.add('planet', [Math.cos(ph) * rad, 0, Math.sin(ph) * rad], [-Math.sin(ph) * v, 0, Math.cos(ph) * v],
+        SUN_GM * p.mass, k / PLANETS.length, p.radius, p.color);
+    });
+    const nAst = Math.floor(n * 0.3), nKui = Math.floor(n * 0.45), nZod = Math.floor(n * 0.1);
+    let i = 0;
+    disk(s, i, (i += nAst), SUN_GM, auToM(2.1), auToM(3.3), r, { pow: 1, thick: 0.004, jitter: 0.004 });
+    disk(s, i, (i += nKui), SUN_GM, auToM(30), auToM(50), r, { pow: 1.2, thick: 0.02, jitter: 0.002 });
+    disk(s, i, (i += nZod), SUN_GM, 0.04, auToM(1.6), r, { pow: 1, thick: 0.002, jitter: 0.002 });
+    shell(s, i, n, SUN_GM, 0.8, 1.05, r);
+    field = { haloV2: 0, tetherR: 1.2, tetherK: 0.3, drag: 0.0003 };
+  } else if (name === 'hole') {
+    // One big black hole, a thin dense accretion disk and a sparse shell of
+    // background stars far out, so lensing shows from every side.
+    const gm = 0.03;
+    bodies.add('bh', [0, 0, 0], [0, 0, 0], gm);
+    const nDisk = Math.floor(n * 0.86);
+    disk(s, 0, nDisk, gm, 0.17, 0.75, r, { pow: 1.9, thick: 0.004, jitter: 0.003 });
+    shell(s, nDisk, n, gm, 1.3, 1.9, r);
+    field = { haloV2: 0, tetherR: 2.1, tetherK: 0.3, drag: 0.0015 };
+  } else if (name === 'binary') {
+    // Two black holes in a circular orbit; a circumbinary disk beyond the
+    // unstable zone (≥ 2.2 a). The inspiral merges them after ~45 s.
     const gm = 0.008, a = 0.22;
     const v = Math.sqrt((2 * gm) / a) / 2;
-    const ct = Math.cos(tilt), st = Math.sin(tilt);
-    for (const sgn of [1, -1]) {
-      const b = bodies.add('bh', [c[0] + (sgn * a) / 2, c[1], c[2]], [0, -sgn * v * st, sgn * v * ct], gm);
-      if (b) { b.axis[0] = 0; b.axis[1] = ct; b.axis[2] = st; }
-    }
-    disk(s, 0, n, c, 2 * gm, 0.5, 0.85, r, 3, tilt);
-    bodies.add('planet', [c[0] + 1.0, c[1], c[2]], [0, -Math.sqrt((2 * gm) / 1.0) * st, Math.sqrt((2 * gm) / 1.0) * ct], 0.0002, 0.08, 0.026);
+    for (const sgn of [1, -1]) bodies.add('bh', [(sgn * a) / 2, 0, 0], [0, 0, sgn * v], gm);
+    disk(s, 0, n, 2 * gm, 0.5, 0.85, r, { arms: 3, halo: HALO_V2 });
+    bodies.add('planet', [1.0, 0, 0], [0, 0, Math.sqrt((2 * gm) / 1.0 + haloCirc2(HALO_V2, 1.0))], 0.0002, 0.08, 0.02);
+    field = { haloV2: HALO_V2, tetherR: 1.4, tetherK: 0.3, drag: 0.004 };
   } else if (name === 'nebula') {
-    // A cold, slowly turning cloud with planets drifting through it. You
-    // make the black holes.
+    // A cold, slowly turning cloud; it settles towards a disk, like a
+    // protogalaxy. You make the black holes.
     for (let i = 0; i < n; i++) {
-      const o = i * 8;
       const rad = 0.55 * Math.cbrt(r());
       const z = r() * 2 - 1, ph = r() * 6.2831853, q = Math.sqrt(1 - z * z);
       const x = q * Math.cos(ph) * rad, y = q * Math.sin(ph) * rad * 0.7, zz = z * rad;
-      // Rotation about y at 80 % of the halo's circular speed, plus curl-ish
-      // noise: the cloud slowly collapses towards a disk, like a protogalaxy.
       const rc = Math.hypot(x, zz) + 1e-3;
-      const w = (0.8 * Math.sqrt(haloV2(rc))) / rc;
-      s[o] = c[0] + x; s[o + 1] = c[1] + y; s[o + 2] = c[2] + zz; s[o + 3] = 0;
-      s[o + 4] = -zz * w + Math.sin(y * 9) * 0.006;
-      s[o + 5] = Math.sin(x * 7 + zz * 5) * 0.005;
-      s[o + 6] = x * w + Math.cos(y * 8) * 0.006;
-      s[o + 7] = r();
+      const w = (0.8 * Math.sqrt(haloCirc2(HALO_V2, rc))) / rc;
+      put(s, i, x, y, zz, -zz * w + Math.sin(y * 9) * 0.006, Math.sin(x * 7 + zz * 5) * 0.005, x * w + Math.cos(y * 8) * 0.006, r());
     }
     const hues = [0.02, 0.1, 0.55, 0.9, 0.14];
     for (let k = 0; k < 5; k++) {
       const ph = (k / 5) * 6.2831853;
-      bodies.add('planet', [c[0] + Math.cos(ph) * 0.4, c[1] + (k - 2) * 0.08, c[2] + Math.sin(ph) * 0.4],
-        [-Math.sin(ph) * 0.03, 0, Math.cos(ph) * 0.03], 0.0005, hues[k], 0.022 + 0.008 * (k % 3));
+      bodies.add('planet', [Math.cos(ph) * 0.4, (k - 2) * 0.08, Math.sin(ph) * 0.4],
+        [-Math.sin(ph) * 0.03, 0, Math.cos(ph) * 0.03], 0.0005, hues[k], 0.02 + 0.006 * (k % 3));
     }
+    field = { haloV2: HALO_V2, tetherR: 1.4, tetherK: 0.3, drag: 0.004 };
   } else {
     // Galaxy: a supermassive black hole with a two-armed disk and a few
-    // planets plowing through it.
+    // planets that open gaps in it.
     const gm = 0.012;
-    const bh = bodies.add('bh', [...c], [0, 0, 0], gm);
-    if (bh) { bh.axis[0] = 0; bh.axis[1] = Math.cos(tilt); bh.axis[2] = Math.sin(tilt); }
-    disk(s, 0, n, c, gm, 0.07, 0.6, r, 2, tilt);
-    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    bodies.add('bh', [0, 0, 0], [0, 0, 0], gm);
+    disk(s, 0, n, gm, 0.07, 0.6, r, { arms: 2, halo: HALO_V2 });
     const hues = [0.02, 0.55, 0.12];
     [0.24, 0.4, 0.68].forEach((rad, k) => {
       const ph = k * 2.1;
-      const vk = Math.sqrt(gm / rad + haloV2(rad));
-      const x = Math.cos(ph) * rad, z = Math.sin(ph) * rad;
-      const vx = -Math.sin(ph) * vk, vz = Math.cos(ph) * vk;
-      bodies.add('planet', [c[0] + x, c[1] - z * st, c[2] + z * ct], [vx, -vz * st, vz * ct], 0.00015, hues[k], 0.02 + 0.006 * k);
+      const vk = Math.sqrt(gm / rad + haloCirc2(HALO_V2, rad));
+      bodies.add('planet', [Math.cos(ph) * rad, 0, Math.sin(ph) * rad], [-Math.sin(ph) * vk, 0, Math.cos(ph) * vk],
+        0.00015, hues[k], 0.02 + 0.006 * k);
     });
+    field = { haloV2: HALO_V2, tetherR: 1.4, tetherK: 0.3, drag: 0.004 };
   }
   zeroMomentum(s, n, bodies);
+  bodies.haloV2 = field.haloV2;
+  bodies.tetherR = field.tetherR;
+  bodies.tetherK = field.tetherK;
+  return field;
 }
 
 /** Put the bodies' centre of mass at rest (dust are massless, shift them too). */

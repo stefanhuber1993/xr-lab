@@ -12,11 +12,13 @@
  *  - a merger keeps momentum, radiates 5 % of the mass, and sends out a
  *    gravitational-wave shell through the dust.
  */
-import { HALO_RC, HALO_V0, type FrameInputs } from './layout.js';
+import { HALO_RC, type FrameInputs } from './layout.js';
 
 export const MAX_BH = 4;
 export const MAX_PLANETS = 8;
-const MAX_BODIES = MAX_BH + MAX_PLANETS;
+export const MAX_STARS = 2;
+const MAX_BODIES = MAX_BH + MAX_PLANETS + MAX_STARS;
+const LIMIT: Record<BodyKind, number> = { bh: MAX_BH, planet: MAX_PLANETS, star: MAX_STARS };
 
 /** Visual/physical horizon radius per unit GM (m per m³/s²). */
 export const HORIZON_PER_GM = 1.6;
@@ -31,7 +33,7 @@ const VMAX = 3;
 const KAPPA = 6.5e-6;
 const KAPPA_REF = 0.008 * 0.008 * 0.016;
 
-export type BodyKind = 'planet' | 'bh';
+export type BodyKind = 'planet' | 'bh' | 'star';
 
 export interface Body {
   kind: BodyKind;
@@ -42,6 +44,8 @@ export interface Body {
   radius: number; // planets: sphere radius; BHs: horizon radius
   axis: Float64Array; // BH jet axis (unit)
   hue: number;
+  /** Display colour (linear RGB). */
+  color: Float32Array;
   /** Hand holding it, or -1. */
   heldBy: number;
   /** Seconds since birth (for grow-in animation). */
@@ -88,7 +92,7 @@ function newBody(): Body {
   return {
     kind: 'planet', alive: false,
     x: new Float64Array(3), v: new Float64Array(3), axis: new Float64Array([0, 1, 0]),
-    gm: 0, radius: 0.02, hue: 0, heldBy: -1, age: 0, flash: 0, id: 0,
+    gm: 0, radius: 0.02, hue: 0, color: new Float32Array([1, 1, 1]), heldBy: -1, age: 0, flash: 0, id: 0,
   };
 }
 
@@ -97,8 +101,10 @@ export class Bodies {
   readonly events: BodyEvent[] = [];
   readonly waves: Wave[] = [];
   merges = 0;
-  /** Halo centre (world m). */
-  readonly halo = new Float64Array([0, 1.25, -0.75]);
+  /** Confinement (same as the dust's): halo v0², soft tether beyond tetherR. */
+  haloV2 = 0;
+  tetherR = 1.2;
+  tetherK = 0.4;
   private readonly acc = new Float64Array(MAX_BODIES * 3);
 
   clear(): void {
@@ -112,8 +118,8 @@ export class Bodies {
     return c;
   }
 
-  add(kind: BodyKind, x: number[], v: number[], gm: number, hue = 0, radius = 0.025): Body | null {
-    if (this.count(kind) >= (kind === 'bh' ? MAX_BH : MAX_PLANETS)) {
+  add(kind: BodyKind, x: number[], v: number[], gm: number, hue = 0, radius = 0.025, color?: number[]): Body | null {
+    if (this.count(kind) >= LIMIT[kind]) {
       if (kind !== 'bh') return null;
       // Too many black holes: the oldest evaporates (a Hawking-ish farewell).
       let oldest: Body | null = null;
@@ -132,6 +138,8 @@ export class Bodies {
     b.radius = kind === 'bh' ? gm * HORIZON_PER_GM : radius;
     b.axis.set([0, 1, 0]);
     b.hue = hue;
+    if (color) b.color.set(color);
+    else b.color.set(hslToRgb(hue, 0.75, 0.62));
     b.heldBy = -1;
     b.age = 0;
     b.flash = 1;
@@ -195,8 +203,12 @@ export class Bodies {
           }
         }
         {
-          const hx = this.halo[0] - a.x[0], hy = this.halo[1] - a.x[1], hz = this.halo[2] - a.x[2];
-          const g = (HALO_V0 * HALO_V0) / (hx * hx + hy * hy + hz * hz + HALO_RC * HALO_RC);
+          // Halo + soft tether towards the local origin (the system centre).
+          const hx = -a.x[0], hy = -a.x[1], hz = -a.x[2];
+          const r2 = hx * hx + hy * hy + hz * hz;
+          let g = this.haloV2 / (r2 + HALO_RC * HALO_RC);
+          const r = Math.sqrt(r2);
+          if (r > this.tetherR) g += (this.tetherK * (r - this.tetherR)) / r;
           this.acc[i * 3] += hx * g; this.acc[i * 3 + 1] += hy * g; this.acc[i * 3 + 2] += hz * g;
         }
         // Hand wells tug black holes only weakly (grab them to move them),
@@ -257,6 +269,7 @@ export class Bodies {
       if (rvn < 0) {
         // Bounce off the moving finger (the hand is infinitely heavy).
         b.v[0] -= 1.7 * rvn * nx; b.v[1] -= 1.7 * rvn * ny; b.v[2] -= 1.7 * rvn * nz;
+        this.clampToBound(b, 0.85); // a flick should not launch it out of the room
         if (-rvn > 0.15) {
           b.flash = 1;
           this.events.push({ type: 'bounce', x: b.x[0], y: b.x[1], z: b.x[2], strength: Math.min(1, -rvn * 0.5), hue: b.hue });
@@ -275,8 +288,9 @@ export class Bodies {
         if (!b.alive || !a.alive) continue;
         const dx = b.x[0] - a.x[0], dy = b.x[1] - a.x[1], dz = b.x[2] - a.x[2];
         const d = Math.hypot(dx, dy, dz);
-        if (a.kind === 'bh' || b.kind === 'bh') {
-          const big = a.kind === 'bh' && (b.kind !== 'bh' || a.gm >= b.gm) ? a : b;
+        const absA = a.kind !== 'planet', absB = b.kind !== 'planet';
+        if (absA || absB) {
+          const big = absA && (!absB || a.gm >= b.gm) ? a : b;
           const small = big === a ? b : a;
           if (d > big.radius + (small.kind === 'bh' ? small.radius : small.radius * 0.5)) continue;
           if (big.heldBy >= 0 && small.heldBy >= 0) continue;
@@ -305,7 +319,7 @@ export class Bodies {
 
   private absorb(big: Body, small: Body): void {
     const mt = big.gm + small.gm;
-    const merge = small.kind === 'bh';
+    const merge = small.kind === 'bh' && big.kind === 'bh';
     if (big.heldBy < 0) {
       for (let k = 0; k < 3; k++) big.v[k] = (big.v[k] * big.gm + small.v[k] * small.gm) / mt;
     }
@@ -328,7 +342,7 @@ export class Bodies {
       big.gm = mt;
       this.events.push({ type: 'eat', x: big.x[0], y: big.x[1], z: big.x[2], gm: small.gm });
     }
-    big.radius = big.gm * HORIZON_PER_GM;
+    if (big.kind === 'bh') big.radius = big.gm * HORIZON_PER_GM;
     big.flash = 1;
     small.alive = false;
     if (small.heldBy >= 0) small.heldBy = -1;
@@ -342,9 +356,36 @@ export class Bodies {
         inp.addSource(b.x[0], b.x[1], b.x[2], b.gm, b.v[0], b.v[1], b.v[2], b.radius * 0.6,
           b.radius, 0, 0, b.axis[0], b.axis[1], b.axis[2], JET_SPEED);
       } else {
-        inp.addSource(b.x[0], b.x[1], b.x[2], b.gm, b.v[0], b.v[1], b.v[2], b.radius * 1.2,
+        inp.addSource(b.x[0], b.x[1], b.x[2], b.gm, b.v[0], b.v[1], b.v[2], b.radius * (b.kind === 'star' ? 0.8 : 1.2),
           0, 0, 0, 0, 1, 0, 0);
       }
     }
   }
+
+  /** Escape speed at p from all bodies (ignoring `skip`), plus the halo's share. */
+  escapeSpeed(px: number, py: number, pz: number, skip: Body | null): number {
+    let phi = 0;
+    for (const b of this.list) {
+      if (!b.alive || b === skip) continue;
+      const r = Math.max(Math.hypot(b.x[0] - px, b.x[1] - py, b.x[2] - pz), b.radius * 2, 0.03);
+      phi += b.gm / r;
+    }
+    return Math.sqrt(2 * phi + 2 * this.haloV2);
+  }
+
+  /** Keep hand-made velocities playable: at most `frac` of the local escape speed. */
+  clampToBound(b: Body, frac: number): void {
+    const vmax = Math.max(0.05, frac * this.escapeSpeed(b.x[0], b.x[1], b.x[2], b));
+    const sp = Math.hypot(b.v[0], b.v[1], b.v[2]);
+    if (sp > vmax) for (let k = 0; k < 3; k++) b.v[k] *= vmax / sp;
+  }
+}
+
+function hslToRgb(h: number, s: number, l: number): number[] {
+  const f = (n: number) => {
+    const k = (n + h * 12) % 12;
+    const a = s * Math.min(l, 1 - l);
+    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return [f(0), f(8), f(4)];
 }

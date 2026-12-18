@@ -5,14 +5,18 @@
  * Units: metres, seconds. "GM" values are in m³/s² (gravitational parameter).
  */
 
-export const MAX_SOURCES = 16;
+export const MAX_SOURCES = 20;
 export const MAX_COLLIDERS = 64;
 export const MAX_PLANES = 16;
 export const MAX_WAVES = 4;
 
-/** Packing box for the 16-bit render positions (world m). */
-export const BOUNDS_MIN = [-5, -1, -5] as const;
-export const BOUNDS_SIZE = [10, 5, 10] as const;
+/**
+ * Packing box for the 16-bit render positions, in the system's local frame
+ * (the system centre is the local origin; the whole frame is placed in the
+ * room by a transform, see GravitySystem).
+ */
+export const BOUNDS_MIN = [-4, -4, -4] as const;
+export const BOUNDS_SIZE = [8, 8, 8] as const;
 
 /**
  * Dark-matter halo around the scene centre: an isothermal sphere with a core,
@@ -25,11 +29,12 @@ export const HALO_RC = 0.25;
 //   [0] n, sub, nSrc, nCol      (u32)
 //   [1] nPlane, nWave, frame, 0 (u32)
 //   [2] dt, drag, vmax, restitution
-//   [3] heatDecay, hand0Radius, hand1Radius, halo v0²
+//   [3] heatDecay, hand0Radius, hand1Radius, 0
 //   [4] hand0 bound centre xyz, colliders in hand0 (w, as f32)
 //   [5] hand1 bound centre xyz, 0
 //   [6] home centre xyz (respawn), home radius
-export const H_VEC4 = 7;
+//   [7] halo v0², tether radius, tether stiffness, 0
+export const H_VEC4 = 8;
 // Source: 4 vec4 — pos(w=GM), vel(w=soft), extra(x=horizon, y=capture rate, z=capture radius, w=0), axis(xyz, w=jet speed)
 export const SRC_VEC4 = 4;
 // Plane: 3 vec4 — c(w=halfU), n(w=halfV), u(w=0)
@@ -117,12 +122,19 @@ export class FrameInputs {
     this.f[24] = x; this.f[25] = y; this.f[26] = z; this.f[27] = r;
   }
 
-  finish(n: number, sub: number, frame: number, dt: number, haloV2: number): void {
+  /** Confinement: isothermal halo (v0²) and a soft spring beyond tetherR. */
+  setField(haloV2: number, tetherR: number, tetherK: number): void {
+    this.f[28] = haloV2; this.f[29] = tetherR; this.f[30] = tetherK; this.f[31] = 0;
+  }
+
+  drag = 0.004;
+
+  finish(n: number, sub: number, frame: number, dt: number): void {
     const u = this.u;
     const f = this.f;
     u[0] = n; u[1] = sub; u[2] = this.nSrc; u[3] = this.nCol;
     u[4] = this.nPlane; u[5] = this.nWave; u[6] = frame; u[7] = 0;
-    f[8] = dt; f[9] = 0.004; f[10] = 2.5; f[11] = 0.55;
-    f[12] = 1.4; f[15] = haloV2;
+    f[8] = dt; f[9] = this.drag; f[10] = 2.5; f[11] = 0.55;
+    f[12] = 1.4; f[15] = 0;
   }
 }
