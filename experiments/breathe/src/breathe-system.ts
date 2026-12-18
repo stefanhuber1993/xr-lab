@@ -49,6 +49,7 @@ export class BreatheSystem extends createSystem({ state: { required: [BreatheSta
   private readonly right = new Vector3();
   private readonly tmp = new Vector3();
   private readonly tmp2 = new Vector3();
+  private readonly skyInv = new Quaternion();
   // command edge detection
   private seen = { start: 0, skip: 0, recenter: 0, worldIndex: 0, breathMode: '' };
   private holdB = 0;
@@ -275,7 +276,7 @@ export class BreatheSystem extends createSystem({ state: { required: [BreatheSta
 
     // ---- world ----
     this.stage.update(dt);
-    this.updateHands();
+    this.updateHands(dt);
     this.conductor.update(dt, f, this.hands);
     if (this.conductor.stage === 'running' && this.conductor.index !== this.seen.worldIndex) {
       this.seen.worldIndex = this.conductor.index;
@@ -285,6 +286,13 @@ export class BreatheSystem extends createSystem({ state: { required: [BreatheSta
     // ---- audio ----
     this.audio.masterGain = e.getValue(BreatheState, 'masterGain') as number;
     this.audio.setListener(this.headPos, this.fwd, this.up, this.right);
+    {
+      const h = this.hands;
+      let sp = 0;
+      for (const c of [h.left, h.right]) if (c.present) sp = Math.max(sp, Math.hypot(c.vx, c.vy, c.vz));
+      // calm ~0, deliberate sweep (~0.8 m/s) ~0.5, vigorous (>1.6 m/s) 1
+      this.audio.motion(Math.min(1, Math.max(h.bellyJitter, sp / 1.6)));
+    }
     this.audio.update(f, this.inhaleStarted);
 
     // ---- screens ----
@@ -383,17 +391,35 @@ export class BreatheSystem extends createSystem({ state: { required: [BreatheSta
     }
   }
 
-  /** The hand controller's position in the sky frame (optional world input). */
-  private updateHands(): void {
+  /** Free controller(s) in the sky frame + fast belly motion (world inputs). */
+  private updateHands(dt: number): void {
+    const sky = this.stage.sky;
+    const pads = this.world.xrSession ? this.input.xr.gamepads : null;
     for (const side of ['left', 'right'] as Side[]) {
       const h = this.hands[side];
       const p = this.src.poses[side];
+      const was = h.present;
       h.present = p.present && side !== this.src.belly;
-      if (!h.present) continue;
+      if (!h.present) { h.pinch = h.squeeze = 0; h.vx = h.vy = h.vz = 0; continue; }
       this.tmp2.set(p.x, p.y, p.z);
-      this.stage.sky.worldToLocal(this.tmp2);
+      sky.worldToLocal(this.tmp2);
+      if (was && dt > 0) {
+        const k = 1 - Math.exp(-dt / 0.08);
+        h.vx += k * ((this.tmp2.x - h.x) / dt - h.vx);
+        h.vy += k * ((this.tmp2.y - h.y) / dt - h.vy);
+        h.vz += k * ((this.tmp2.z - h.z) / dt - h.vz);
+      }
       h.x = this.tmp2.x; h.y = this.tmp2.y; h.z = this.tmp2.z;
-      h.pinch = 0;
+      // Ray direction into the sky frame (rotation only).
+      this.tmp.set(p.rdx, p.rdy, p.rdz).applyQuaternion(this.skyInv.copy(sky.quaternion).invert());
+      h.dx = this.tmp.x; h.dy = this.tmp.y; h.dz = this.tmp.z;
+      const pad = pads?.[side];
+      h.pinch = p.isHand ? p.handPinch : pad ? pad.getButtonValue(InputComponent.Trigger) : 0;
+      h.squeeze = p.isHand ? 0 : pad ? pad.getButtonValue(InputComponent.Squeeze) : 0;
     }
+    this.hands.bellyJitter = this.src.bellyJitter;
+    const bv = this.src.bellyVel;
+    this.tmp.set(bv[0], bv[1], bv[2]).applyQuaternion(this.skyInv.copy(sky.quaternion).invert());
+    this.hands.bellyVx = this.tmp.x; this.hands.bellyVy = this.tmp.y; this.hands.bellyVz = this.tmp.z;
   }
 }

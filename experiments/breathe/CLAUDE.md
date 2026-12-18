@@ -9,12 +9,17 @@ A meditative VR experience. The user lies on their back with one controller on
 the belly; breathing drives four worlds (crystal, murmuration, particle life,
 fractal forest), light and music. 4 × 4 min, slow crossfades, fade to black.
 
-## Status (2026-12-18)
+## Status (2026-12-18, evening)
 
-- Phase A (plan) approved. Phase B (spine) built: breath module + tests,
-  audio engine, conductor, sky-frame anchoring, pacer, recorder, HUD, plot,
-  placeholder world in all four slots. Waiting for the user's first lying-down
-  recording before Phase C (worlds).
+- All four worlds built (subagents, one per folder, each with a Node CPU harness
+  in tools/<world>-check.ts and a NOTES.md), round 2 = per-world art style,
+  slow 4-min evolution, free-controller interaction (ray point + trigger/grip +
+  flick), fast belly-jitter layer. Generative music bed (src/audio/bed.ts) per world.
+- Emulator: all four compile and run, 60 fps, simMs crystal 3.7 / murmuration 1.9 /
+  particle-life 3.8 ms. NOT yet measured on the Quest (crystal compute is the risk).
+- User verdict on headset: breath detection works perfectly; first visuals "boring".
+- Free hand tracking is used opportunistically for the non-belly side (index tip +
+  pinch) if the Quest reports a hand there; untested on device.
 
 ## How to run / test
 
@@ -59,3 +64,8 @@ fractal forest), light and music. 4 × 4 min, slow crossfades, fade to black.
   0.15 x sinusoid peak velocity. Found via an emulator recording.
 - The IWER emulator reports every controller pose as emulatedPosition=true:
   set BreatheState.trustEmulated=true to test the sensor path there.
+- HandsState (world.ts): free controller pos/vel/ray/trigger/grip in the sky frame
+  plus bellyJitter (belly velocity band-passed 0.7-6 Hz, 1.5 cm/s = 1) for fast reactions.
+- WebGPU default limit: 8 storage buffers per stage (crystal hit 9). WGSL needs
+  parentheses when mixing * and ^.
+- Crystal: start T 0.85, kAlways 0.004 -> crystallises at ~60-90 s (was 105-150 s).

@@ -16,7 +16,7 @@ export const PACK_MIN = [-80, -20, -80] as const;
 export const PACK_RANGE = [160, 100, 160] as const;
 
 /** Number of floats in the uniform block (keep in sync with the WGSL struct U). */
-export const U_FLOATS = 24;
+export const U_FLOATS = 36;
 
 export interface FlockParams {
   rNb: number; // neighbour radius (alignment, cohesion), = cell size
@@ -86,12 +86,27 @@ export function seedFlock(n: number, rnd: () => number, pos: Float32Array, vel: 
   }
 }
 
+/** Fast-timescale inputs: hawk (controller ray), shockwave (flick), jitter (belly). */
+export interface FlockExtra {
+  cx: number; cz: number; // wandering flock centre (horizontal)
+  hx: number; hy: number; hz: number; kPred: number; rPred: number;
+  wx: number; wy: number; wz: number; wR: number; kWave: number;
+  kJit: number;
+}
+export function newExtra(): FlockExtra {
+  return { cx: CENTRE.x, cz: CENTRE.z, hx: 0, hy: -100, hz: 0, kPred: 0, rPred: 1, wx: 0, wy: -100, wz: 0, wR: 0, kWave: 0, kJit: 0 };
+}
+export const WAVE_WIDTH = 3;
+
 /** Fill the uniform block (same order as the WGSL struct U). */
-export function writeUniforms(f: Float32Array, u: Uint32Array, dt: number, t: number, n: number, p: FlockParams, seed: number): void {
+export function writeUniforms(f: Float32Array, u: Uint32Array, dt: number, t: number, n: number, p: FlockParams, x: FlockExtra, seed: number): void {
   f[0] = dt; f[1] = t; u[2] = n; u[3] = HASH_SIZE - 1;
   f[4] = p.rNb; f[5] = p.rSep; f[6] = p.kAlign; f[7] = p.kCoh;
   f[8] = p.kSep; f[9] = p.kNoise; f[10] = p.noiseF; f[11] = p.kGather;
   f[12] = p.kSwirl; f[13] = p.speed0; f[14] = p.kSpeed; f[15] = p.kBound;
-  f[16] = CENTRE.x; f[17] = p.cy; f[18] = CENTRE.z; f[19] = p.boundR;
-  f[20] = p.boundH; u[21] = p.maxNb; u[22] = seed; f[23] = 0;
+  f[16] = x.cx; f[17] = p.cy; f[18] = x.cz; f[19] = p.boundR;
+  f[20] = p.boundH; u[21] = p.maxNb; u[22] = seed; f[23] = p.noiseF * 4;
+  f[24] = x.hx; f[25] = x.hy; f[26] = x.hz; f[27] = x.kPred;
+  f[28] = x.rPred; f[29] = x.wx; f[30] = x.wy; f[31] = x.wz;
+  f[32] = x.wR; f[33] = x.kWave; f[34] = x.kJit; f[35] = 0;
 }

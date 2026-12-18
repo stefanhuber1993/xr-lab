@@ -38,14 +38,14 @@ function makeNote(out: GainNode, start: number, end: number, peak: number, sourc
 }
 
 /** 2-operator FM bell: inharmonic ratio, modulation index decays faster than the amplitude. */
-export function playBell(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 0.04, release = 4.5): Note {
+export function playBell(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 0.04, release = 4.5, ratio = 3.5, index = 2.2): Note {
   const car = ctx.createOscillator();
   car.frequency.value = hz;
   const mod = ctx.createOscillator();
-  mod.frequency.value = hz * 3.5;
+  mod.frequency.value = hz * ratio;
   const idx = ctx.createGain();
   idx.gain.setValueAtTime(0, t);
-  idx.gain.linearRampToValueAtTime(hz * 2.2, t + attack);
+  idx.gain.linearRampToValueAtTime(hz * index, t + attack);
   idx.gain.setTargetAtTime(hz * 0.15, t + attack, release / 6);
   mod.connect(idx).connect(car.frequency);
   // A quiet partial an octave up gives the shimmer.
@@ -62,7 +62,7 @@ export function playBell(ctx: BaseAudioContext, t: number, hz: number, peak: num
 }
 
 /** Breathy pad: two detuned saws through a slowly opening low-pass, plus a little noise. */
-export function playPad(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 2, release = 4, hold = 1.5, noise?: AudioBuffer): Note {
+export function playPad(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 2, release = 4, hold = 1.5, noise?: AudioBuffer, wave: OscillatorType = 'sawtooth', detune = 7): Note {
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
   lp.Q.value = 0.5;
@@ -70,9 +70,9 @@ export function playPad(ctx: BaseAudioContext, t: number, hz: number, peak: numb
   lp.frequency.linearRampToValueAtTime(hz * 4, t + attack);
   lp.frequency.setTargetAtTime(hz * 1.5, t + attack + hold, release / 3);
   const srcs: AudioScheduledSourceNode[] = [];
-  for (const d of [-7, 6]) {
+  for (const d of [-detune, detune * 0.85]) {
     const o = ctx.createOscillator();
-    o.type = 'sawtooth';
+    o.type = wave;
     o.frequency.value = hz;
     o.detune.value = d;
     o.connect(lp);
@@ -116,6 +116,96 @@ export function playSwoosh(ctx: BaseAudioContext, t: number, peak: number, noise
   n.connect(bp).connect(out);
   n.start(t, Math.random() * 1.5);
   return makeNote(out, t, t + dur, peak, [n]);
+}
+
+/**
+ * Tine (kalimba / glass sparkle / music box): sine fundamental plus one
+ * inharmonic partial that dies much faster than the body.
+ */
+export function playTine(ctx: BaseAudioContext, t: number, hz: number, peak: number, release = 2.5, ratio = 5.4, partial = 0.35): Note {
+  const a = ctx.createOscillator();
+  a.frequency.value = hz;
+  const b = ctx.createOscillator();
+  b.frequency.value = hz * ratio;
+  const gb = ctx.createGain();
+  gb.gain.setValueAtTime(0, t);
+  gb.gain.linearRampToValueAtTime(partial, t + 0.004);
+  gb.gain.setTargetAtTime(0, t + 0.004, release / 14);
+  b.connect(gb);
+  const out = env(ctx, t, peak, 0.006, 0, release);
+  a.connect(out);
+  gb.connect(out);
+  a.start(t); b.start(t);
+  return makeNote(out, t, t + release * 1.2, peak, [a, b]);
+}
+
+/**
+ * Soft wooden flute: sine + a little triangle, delayed vibrato, and a breath
+ * "chiff" of band-passed noise at the onset plus a thin breath bed.
+ */
+export function playFlute(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 0.35, hold = 0.6, release = 1.6, noise?: AudioBuffer): Note {
+  const a = ctx.createOscillator();
+  a.frequency.value = hz;
+  const b = ctx.createOscillator();
+  b.type = 'triangle';
+  b.frequency.value = hz * 2;
+  const gb = ctx.createGain();
+  gb.gain.value = 0.12;
+  b.connect(gb);
+  const vib = ctx.createOscillator();
+  vib.frequency.value = 4.6 + Math.random() * 0.8;
+  const vg = ctx.createGain();
+  vg.gain.setValueAtTime(0, t);
+  vg.gain.linearRampToValueAtTime(7, t + attack + 0.4);
+  vib.connect(vg);
+  vg.connect(a.detune); vg.connect(b.detune);
+  const out = env(ctx, t, peak, attack, hold, release);
+  a.connect(out);
+  gb.connect(out);
+  const srcs: AudioScheduledSourceNode[] = [a, b, vib];
+  if (noise) {
+    const n = ctx.createBufferSource();
+    n.buffer = noise;
+    n.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = Math.min(hz * 2.5, 6000);
+    bp.Q.value = 3;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, t);
+    ng.gain.linearRampToValueAtTime(0.5, t + attack * 0.5);
+    ng.gain.setTargetAtTime(0.12, t + attack * 0.5, 0.15);
+    n.connect(bp).connect(ng).connect(out);
+    n.start(t, Math.random() * 3);
+    srcs.push(n);
+  }
+  for (const o of [a, b, vib]) o.start(t);
+  return makeNote(out, t, t + attack + hold + release * 1.2, peak, srcs);
+}
+
+/** Pitch-gliding sine blip: a water bubble (short, upward) or a far bird (high, quick). */
+export function playChirp(ctx: BaseAudioContext, t: number, f0: number, f1: number, dur: number, peak: number): Note {
+  const o = ctx.createOscillator();
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0, t);
+  out.gain.linearRampToValueAtTime(peak, t + Math.min(0.01, dur * 0.2));
+  out.gain.setTargetAtTime(0, t + dur * 0.4, dur * 0.3);
+  o.connect(out);
+  o.start(t);
+  return makeNote(out, t, t + dur * 2.2, peak, [o]);
+}
+
+/** Soft sub bloom: a low sine swelling in and out (heartbeat-like pulse). */
+export function playSub(ctx: BaseAudioContext, t: number, hz: number, peak: number, attack = 0.4, release = 2.2): Note {
+  const o = ctx.createOscillator();
+  o.frequency.setValueAtTime(hz * 1.04, t);
+  o.frequency.setTargetAtTime(hz, t, 0.15);
+  const out = env(ctx, t, peak, attack, 0, release);
+  o.connect(out);
+  o.start(t);
+  return makeNote(out, t, t + attack + release * 1.2, peak, [o]);
 }
 
 // ---- Karplus-Strong pluck (AudioWorklet) ----

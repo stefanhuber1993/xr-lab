@@ -53,6 +53,58 @@
       "spatial": true,
       "quantise": true,
       "release": 6
+    },
+    "gust": {
+      "instrument": "swoosh",
+      "octave": 3,
+      "octaves": 1,
+      "gain": 0.1,
+      "curve": 1.2,
+      "maxPerSec": 0.5,
+      "spatial": true,
+      "quantise": false,
+      "release": 3
+    },
+    "shimmer": {
+      "instrument": "bell",
+      "octave": 5,
+      "octaves": 2,
+      "gain": 0.05,
+      "curve": 1.5,
+      "maxPerSec": 0.4,
+      "spatial": true,
+      "quantise": true,
+      "release": 4,
+      "chord": [
+        0,
+        4
+      ]
+    },
+    "star": {
+      "instrument": "bell",
+      "octave": 5,
+      "octaves": 2,
+      "gain": 0.045,
+      "curve": 1.5,
+      "maxPerSec": 0.2,
+      "spatial": true,
+      "quantise": false,
+      "release": 7
+    },
+    "gather": {
+      "instrument": "pluck",
+      "octave": 4,
+      "octaves": 3,
+      "gain": 0.08,
+      "curve": 1.5,
+      "maxPerSec": 0.7,
+      "spatial": true,
+      "quantise": true,
+      "chord": [
+        0,
+        2,
+        4
+      ]
     }
   }
 }

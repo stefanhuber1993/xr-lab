@@ -3,7 +3,7 @@
  *   node_modules/.bin/esbuild experiments/breathe/tools/murmuration-check.ts --bundle --platform=node --outfile=/tmp/mc.js && node /tmp/mc.js [N] [seconds]
  */
 import { FlockAnalysis } from '../src/worlds/murmuration/analysis.js';
-import { CENTRE, flockParams, newParams, seedFlock } from '../src/worlds/murmuration/params.js';
+import { flockParams, newExtra, newParams, seedFlock } from '../src/worlds/murmuration/params.js';
 import { CpuFlock } from '../src/worlds/murmuration/sim-cpu.js';
 
 const N = Number(process.argv[2] ?? 4096);
@@ -16,6 +16,8 @@ const f = new CpuFlock(N);
 seedFlock(N, rnd, f.pos, f.vel);
 const p = newParams();
 const an = new FlockAnalysis();
+const x = newExtra();
+let hawkNear = 0, hawkNearN = 0, preNear = 0, preNearN = 0, waveT = -10;
 const stride = Math.max(1, Math.floor(N / 1024));
 
 let g = 0.5;
@@ -30,7 +32,23 @@ for (let step = 0, t = 0; t < T; step++, t += DT) {
   const level = 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / 10);
   g += (level - g) * (1 - Math.exp(-DT / 0.6));
   flockParams(g, p);
-  f.step(DT, t, p, CENTRE.x, CENTRE.z);
+  x.cx = 6 * Math.sin(t / 40); x.cz = 6 * Math.cos(t / 53);
+  // hawk 30-40 s: at the (lagged) centroid, pinch strength
+  const hawk = t > 30 && t < 40;
+  if (t > 29.9 && t < 30) { x.hx = an.cx; x.hy = an.cy; x.hz = an.cz; }
+  x.kPred = hawk ? 30 : 0; x.rPred = 9;
+  if (!hawk) x.hy = -100;
+  // shockwave at 45 s; jitter 50-52 s
+  if (t >= 45 && waveT < 0) { waveT = t; x.wx = an.cx; x.wy = an.cy; x.wz = an.cz; }
+  const wa = t - waveT;
+  x.wR = 15 * wa; x.kWave = waveT > 0 && wa < 2.5 ? 25 * (1 - wa / 2.5) : 0;
+  x.kJit = t > 50 && t < 52 ? 6 : 0;
+  if (t > 27 && t < 30 || t > 31 && t < 40) {
+    let c = 0; const hx = t < 30 ? an.cx : x.hx, hy = t < 30 ? an.cy : x.hy, hz = t < 30 ? an.cz : x.hz;
+    for (let i = 0; i < N; i += 8) if (Math.hypot(f.pos[i * 4] - hx, f.pos[i * 4 + 1] - hy, f.pos[i * 4 + 2] - hz) < 5) c++;
+    if (t < 30) { preNear += c; preNearN++; } else { hawkNear += c; hawkNearN++; }
+  }
+  f.step(DT, t, p, x);
   if (t - tAn >= 0.25) {
     let k = 0;
     for (let i = 0; i < N && k < 1024; i += stride, k++) {
@@ -62,4 +80,5 @@ const avg = (b: typeof inh) => `spread ${(b.spread / b.n).toFixed(1)} m, angular
 console.log(`\nN=${N}  NaN: ${nan}  y range ${minY.toFixed(1)}..${maxY.toFixed(1)} m  max horizontal r ${maxR.toFixed(1)} m`);
 console.log(`inhale (level>0.85): ${avg(inh)}`);
 console.log(`exhale (level<0.15): ${avg(exh)}`);
+console.log(`boids (1/8) within 5 m of the point: before hawk ${(preNear / preNearN).toFixed(0)}, with hawk ${(hawkNear / hawkNearN).toFixed(0)}`);
 console.log(`turn events (rate>0.5 rad/s, polar>0.25, 4 s cooldown) after 20 s: ${turns}`);

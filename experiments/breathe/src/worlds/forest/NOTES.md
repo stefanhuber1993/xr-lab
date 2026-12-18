@@ -36,3 +36,17 @@
 - `bloom` (bell chord 0-2-4): at the mean of the tree's tip positions, degree per slot.
 - `dissolve` (bell, release 6 s): 4 notes 1.3 s apart, degrees 9, 7, 5, 3 (descending).
 - Drone: brightness = 0.25 + 0.75·canopy fraction, energy = 0.2 + smoothed growth rate.
+
+## Round 2: "enchanted night forest / aurora"
+- Seasons over the 4 min (`SEASON_LEN` = 72 s each): spring (pink/white blossoms, motes rise) → summer
+  (green-gold leaves) → autumn (amber/red leaves, motes fall and tumble) → winter (frost-blue tips, snow
+  motes that twinkle). Branch trunk/mid/tip colours follow the season too. Aurora strengthens towards winter.
+- Sky plane (80×80 m at y = 15, discard beyond r = 38 m): 3 aurora curtains with fine rays, faint stars,
+  a shooting star every 15–35 s (CPU-timed uniform, emits `star`).
+- Fireflies (40 points, CPU spring sim): orbit the canopy; the free controller's ray (closest point to the
+  canopy centre, 1.5–6 m out) attracts them gently; the trigger gathers them into a tight swarm (`gather`).
+- Controller flick (|v| > 0.8 m/s) → wind gust: xz wind added to the sway field (still position-only, so joints
+  hold), decays ~1.6 s, pushes fireflies (`gust` swoosh, ≤ 1 per 1.8 s).
+- Belly jitter > 0.25 → shimmer ripple climbing the trees from the roots (~3 s), sprites/aurora brighten
+  with jitter (`shimmer` bell). Blossom brightness follows positive breath velocity.
+- 4 draw calls total; all materials share one uniforms object.

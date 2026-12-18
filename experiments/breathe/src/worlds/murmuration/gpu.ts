@@ -8,7 +8,7 @@
  */
 import { WGSL_COMMON } from '../../gpu/device.js';
 import { ReadbackRing } from '../../gpu/readback.js';
-import { CAP, HASH_SIZE, PACK_MIN, PACK_RANGE, U_FLOATS } from './params.js';
+import { CAP, HASH_SIZE, PACK_MIN, PACK_RANGE, U_FLOATS, WAVE_WIDTH } from './params.js';
 import { A_MAX } from './sim-cpu.js';
 
 const WG = 64;
@@ -21,7 +21,10 @@ struct U {
   kSep: f32, kNoise: f32, noiseF: f32, kGather: f32,
   kSwirl: f32, speed0: f32, kSpeed: f32, kBound: f32,
   cx: f32, cy: f32, cz: f32, boundR: f32,
-  boundH: f32, maxNb: u32, seed: u32, pad: f32,
+  boundH: f32, maxNb: u32, seed: u32, jitF: f32,
+  hx: f32, hy: f32, hz: f32, kPred: f32,
+  rPred: f32, wx: f32, wy: f32, wz: f32,
+  wR: f32, kWave: f32, kJit: f32, pad: f32,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> posIn: array<vec4f>;
@@ -114,6 +117,22 @@ fn boidStep(@builtin(global_invocation_id) gid: vec3u) {
   }
   f += u.kSep * se;
   f += u.kNoise * flowField(p);
+  if (u.kJit > 0.0) {
+    let qj = p * u.jitF + vec3f(0.13, 0.21, 0.17) * u.t * 3.0;
+    f += u.kJit * 0.5 * vec3f(sin(qj.z) + cos(qj.y), sin(qj.x) + cos(qj.z), sin(qj.y) + cos(qj.x));
+  }
+  let hd3 = p - vec3f(u.hx, u.hy, u.hz);
+  let hd = length(hd3) + 1e-3;
+  if (hd < u.rPred) {
+    let w = 1.0 - hd / u.rPred;
+    f += u.kPred * w * w / hd * hd3;
+  }
+  if (u.kWave > 0.0) {
+    let s3 = p - vec3f(u.wx, u.wy, u.wz);
+    let sd = length(s3) + 1e-3;
+    let sh = abs(sd - u.wR);
+    if (sh < ${WAVE_WIDTH.toFixed(1)}) { f += u.kWave * (1.0 - sh / ${WAVE_WIDTH.toFixed(1)}) / sd * s3; }
+  }
   let toC = vec3f(u.cx, u.cy, u.cz) - p;
   f += u.kGather * toC;
   let hl = length(toC.xz) + 1.0;

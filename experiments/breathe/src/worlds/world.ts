@@ -29,10 +29,38 @@ export interface WorldContext {
   quality: number;
 }
 
-/** Hands or the free controller, sky frame, metres. Optional input. */
+/** One controller, sky frame (metres, m/s). */
+export interface ControllerState {
+  present: boolean;
+  /** Grip position. */
+  x: number; y: number; z: number;
+  /** Grip velocity, smoothed (~0.08 s). */
+  vx: number; vy: number; vz: number;
+  /** Pointing ray (target-ray space): origin = grip-ish, unit direction. */
+  dx: number; dy: number; dz: number;
+  /** Trigger 0..1 (analog). */
+  pinch: number;
+  /** Grip/squeeze 0..1. */
+  squeeze: number;
+}
+
+/**
+ * Inputs besides the breath. The free ("hand") controller is the one that
+ * pressed start; the other lies on the belly and is excluded here.
+ * Use the trigger + ray to reach far content (attract / stir where it points),
+ * the grip velocity for flicks and sweeps.
+ */
 export interface HandsState {
-  left: { present: boolean; x: number; y: number; z: number; pinch: number };
-  right: { present: boolean; x: number; y: number; z: number; pinch: number };
+  left: ControllerState;
+  right: ControllerState;
+  /**
+   * Fast motion of the belly controller beyond breathing (0.7-6 Hz band:
+   * shifting, a laugh, a cough, heartbeat), 0..1, smoothed ~0.3 s. Use for
+   * quick visual reactions on top of the slow breath.
+   */
+  bellyJitter: number;
+  /** That fast belly velocity in the sky frame (m/s, band-passed): a direction for impulses. */
+  bellyVx: number; bellyVy: number; bellyVz: number;
 }
 
 export interface WorldStats {
@@ -60,9 +88,10 @@ export interface World {
   dispose(): void;
 }
 
+const emptyController = (): ControllerState => ({
+  present: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dx: 0, dy: 1, dz: 0, pinch: 0, squeeze: 0,
+});
+
 export function emptyHands(): HandsState {
-  return {
-    left: { present: false, x: 0, y: 0, z: 0, pinch: 0 },
-    right: { present: false, x: 0, y: 0, z: 0, pinch: 0 },
-  };
+  return { left: emptyController(), right: emptyController(), bellyJitter: 0, bellyVx: 0, bellyVy: 0, bellyVz: 0 };
 }

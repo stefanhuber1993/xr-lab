@@ -9,6 +9,7 @@
  * to it only through `WorldAudio` proxies (see worldAudio()).
  */
 import type { BreathFrame } from '../breath/types.js';
+import { Bed } from './bed.js';
 import { Drone } from './drone.js';
 import {
   loadPluck, makeImpulse, makeNoise, playBell, playPad, playPluck, playSwoosh, type Note,
@@ -33,6 +34,13 @@ export class AudioEngine {
   private noise!: AudioBuffer;
   private readonly voices: Voice[] = [];
   private readonly drones = new Map<string, Drone>();
+  private bed: Bed | null = null;
+  private readonly oldBeds: Bed[] = [];
+  private bedMapping: AudioMapping | null = null;
+  private lastPhase = 'hold';
+  private lastT = 0;
+  private motionTarget = 0;
+  private motionLevel = 0;
   private readonly buckets = new Map<string, { tokens: number; t: number }>();
   private global = { tokens: GLOBAL_PER_SEC, t: 0 };
   private breath: BreathFrame | null = null;
@@ -108,6 +116,20 @@ export class AudioEngine {
     if (inhaleStarted) this.lastInhaleAt = this.ctx.currentTime;
     for (const d of this.drones.values()) d.breathe(f);
     const now = this.ctx.currentTime;
+    // Generative bed: exhale start from the phase edge, motion smoothed (fast up, slow down).
+    const exhaleStarted = f.phase === 'exhale' && this.lastPhase !== 'exhale';
+    this.lastPhase = f.phase;
+    const dt = Math.min(Math.max(now - this.lastT, 0), 0.25);
+    this.lastT = now;
+    const k = this.motionTarget > this.motionLevel ? 10 : 1.5;
+    this.motionLevel += (this.motionTarget - this.motionLevel) * (1 - Math.exp(-k * dt));
+    if (!this.bed && this.bedMapping && this.ctx.state === 'running') this.makeBed(this.bedMapping, 6);
+    if (this.bed && this.ctx.state === 'running') this.bed.update(f, this.motionLevel, dt, inhaleStarted, exhaleStarted);
+    for (let i = this.oldBeds.length - 1; i >= 0; i--) {
+      const b = this.oldBeds[i];
+      b.update(f, 0, dt, false, false);
+      if (b.dead) { b.dispose(); this.oldBeds.splice(i, 1); }
+    }
     for (let i = this.voices.length - 1; i >= 0; i--) {
       const v = this.voices[i];
       if (now > v.note.end + 0.1) {
@@ -128,6 +150,7 @@ export class AudioEngine {
    */
   enterWorld(m: AudioMapping, fadeS: number, previous?: AudioMapping): void {
     this.tonality.set(m.key, m.scale, previous ? { key: previous.key, mode: previous.scale } : undefined);
+    this.bedMapping = m; // if the context starts later, update() builds the bed then
     if (!this.ctx) return;
     for (const [id, d] of this.drones) {
       if (id === m.id) continue;
@@ -141,6 +164,27 @@ export class AudioEngine {
       this.drones.set(m.id, d);
     }
     d.fadeTo(1, fadeS);
+    if (this.bed) { this.bed.retire(fadeS); this.oldBeds.push(this.bed); this.bed = null; }
+    if (this.ctx.state === 'running') this.makeBed(m, fadeS);
+  }
+
+  private makeBed(m: AudioMapping, fadeS: number): void {
+    try {
+      this.bed = new Bed(this.ctx!, m.id, m.bed, this.tonality, this.noise, this.bus);
+      this.bed.fadeTo(1, Math.max(fadeS, 3));
+    } catch (err) {
+      console.warn('[audio] bed failed', err);
+      this.bedMapping = null;
+    }
+  }
+
+  /**
+   * Fast layer: 0..1 motion energy (belly jitter / free controller speed),
+   * call every frame. Opens the bed filter, raises the wind/shimmer/water
+   * noise and triggers style sparkles (glints, bubbles, kalimba).
+   */
+  motion(energy01: number): void {
+    this.motionTarget = Math.min(Math.max(Number.isFinite(energy01) ? energy01 : 0, 0), 1);
   }
 
   settle(): void { this.tonality.settle(); }

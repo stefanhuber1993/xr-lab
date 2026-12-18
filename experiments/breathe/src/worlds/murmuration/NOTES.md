@@ -47,3 +47,20 @@ CPU harness uses dt = 1/36; GPU uses ~1/72 per frame.
 <= 20 accepted neighbours but scans up to 27 x 12 slots: similar to sop-gpu per particle,
 estimate 0.5-1 ms on Quest 3. Readback 64 KB/frame. Render: 16k tiny triangles + one dome.
 If too slow: lower N_GPU or quality, or CAP to 8.
+
+## Round 2: "ink and dusk"
+- Dome: ink-wash cloud bands (4-octave value-noise fbm projected on a high plane, domain
+  warped, stretched into horizontal strokes, drifting), warm lit rims towards the sun,
+  washi grain. Palette keyframes (render.ts KEYS) golden dusk -> rose -> blue hour -> night
+  over EVO_SECONDS = 230 s; sun starts ~43 deg off zenith and sets; stars + moon from evo 0.62.
+- Birds: chevron + faint trail streak (one draw, 4 triangles/bird). Ink at dusk -> pale
+  moonlit silver at night so they keep reading. Trail length grows with evo and on exhale;
+  flap speed up with breath velocity and belly jitter.
+- Slow sim evolution: flock centre wanders +-7 m; blue-hour movement adds a wide vortex.
+- Controller = hawk (a big chevron where the ray meets the flock's depth, 10-55 m):
+  passive flee radius 5 m (k 8); trigger/grip -> radius 10 m, k 42 -> the flock splits round
+  it. Flick (|v| > 1.1 m/s, 1.3 s cooldown) -> expanding shockwave shell (16 m/s, 2.5 s).
+  Belly jitter -> fine turbulence (kJit = 9 x jitter, 4x the flow frequency) + sky shimmer.
+- Events added: hawk (pluck, low), shock (swoosh), flutter (pluck, high, quiet).
+- Harness: hawk at the centroid empties a 5 m sphere (27 -> 0 sampled boids at 4k);
+  shockwave + jitter: no NaN, bounded.

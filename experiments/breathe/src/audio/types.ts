@@ -54,4 +54,18 @@ export interface AudioMapping {
   scale: string;
   drone: DroneMapping;
   events: Record<string, EventMapping>;
+  /** Optional overrides of the generative bed style (bed.ts STYLES, picked by id). */
+  bed?: BedMapping;
+}
+
+/** Any subset of bed.ts BedStyle numbers, e.g. { "gain": 0.8, "chordEvery": [30, 45] }. */
+export interface BedMapping {
+  gain?: number;
+  padGain?: number;
+  leadGain?: number;
+  sparkleGain?: number;
+  chordEvery?: [number, number];
+  chords?: number[];
+  cutoff?: [number, number];
+  noiseGain?: [number, number];
 }

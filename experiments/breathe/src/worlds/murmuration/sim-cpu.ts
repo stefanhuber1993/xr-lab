@@ -3,7 +3,7 @@
  * cell list). Used by the Node harness and as the no-WebGPU fallback (small N).
  * Pure TS.
  */
-import { CAP, HASH_SIZE, type FlockParams } from './params.js';
+import { CAP, HASH_SIZE, WAVE_WIDTH, type FlockExtra, type FlockParams } from './params.js';
 
 const MASK = HASH_SIZE - 1;
 
@@ -20,7 +20,7 @@ export function flow(x: number, y: number, z: number, f: number, t: number, out:
   out[2] = 0.5 * (Math.sin(qy) + Math.cos(qx));
 }
 
-export const A_MAX = 30;
+export const A_MAX = 40;
 
 export class CpuFlock {
   pos: Float32Array;
@@ -41,7 +41,8 @@ export class CpuFlock {
     this.vel2 = new Float32Array(n * 4);
   }
 
-  step(dt: number, t: number, p: FlockParams, cx: number, cz: number): void {
+  step(dt: number, t: number, p: FlockParams, x: FlockExtra): void {
+    const cx = x.cx, cz = x.cz;
     const n = this.n, P = this.pos, V = this.vel, P2 = this.pos2, V2 = this.vel2;
     const cell = p.rNb, inv = 1 / cell;
     this.counts.fill(0);
@@ -93,6 +94,30 @@ export class CpuFlock {
       fx += p.kSep * sx; fy += p.kSep * sy; fz += p.kSep * sz;
       flow(px, py, pz, p.noiseF, t, this.fl);
       fx += p.kNoise * this.fl[0]; fy += p.kNoise * this.fl[1]; fz += p.kNoise * this.fl[2];
+      // belly jitter: fine turbulence
+      if (x.kJit > 0) {
+        flow(px, py, pz, p.noiseF * 4, t * 3, this.fl);
+        fx += x.kJit * this.fl[0]; fy += x.kJit * this.fl[1]; fz += x.kJit * this.fl[2];
+      }
+      // hawk: radial flee + flow round it
+      {
+        const hx = px - x.hx, hy = py - x.hy, hz = pz - x.hz;
+        const hd = Math.sqrt(hx * hx + hy * hy + hz * hz) + 1e-3;
+        if (hd < x.rPred) {
+          const w = 1 - hd / x.rPred, k = x.kPred * w * w / hd;
+          fx += k * hx; fy += k * hy; fz += k * hz;
+        }
+      }
+      // shockwave shell
+      if (x.kWave > 0) {
+        const sx2 = px - x.wx, sy2 = py - x.wy, sz2 = pz - x.wz;
+        const sd = Math.sqrt(sx2 * sx2 + sy2 * sy2 + sz2 * sz2) + 1e-3;
+        const sh = Math.abs(sd - x.wR);
+        if (sh < WAVE_WIDTH) {
+          const k = x.kWave * (1 - sh / WAVE_WIDTH) / sd;
+          fx += k * sx2; fy += k * sy2; fz += k * sz2;
+        }
+      }
       // gather + swirl
       const tx = cx - px, ty = p.cy - py, tz = cz - pz;
       fx += p.kGather * tx; fy += p.kGather * ty; fz += p.kGather * tz;
