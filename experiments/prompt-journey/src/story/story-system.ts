@@ -10,10 +10,18 @@ import { Hands } from './hands.js';
 import { C, Ctx, ease, Path, span, Stage, V } from './stage.js';
 import { ChipStage, GpuStage, NodeStage } from './stages-machine.js';
 import { MatrixStage, WordStage } from './stages-math.js';
+import { MemoryStage, TokenStage, TransformerStage } from './stages-model.js';
 import { CityStage, RoomStage, TowerStage } from './stages-outside.js';
+import { SoftwareStage } from './stage-software.js';
+import { ANSWER, TOKENS } from './content.js';
 import { Story } from './story-component.js';
 
 const ZOOM_S = 2.2, REWIND_S = 0.85, EYE = 1.62;
+/** Chapter numbers (order of this.stages). */
+const TOKEN = 6, MATRIX = 9, WORD = 10, MEMORY = 11, HOME = 12;
+/** The word's way back out, scene by scene. */
+const WAY_OUT = [8, 5, 4, 2, 1, HOME];
+const ACTS: [number, string][] = [[0, 'de reis · the trip'], [3, 'de software · the software'], [4, 'de hardware · the hardware'], [6, 'het model · the model'], [8, 'de chip · the chip'], [10, 'het woord · the word'], [11, 'met z’n allen · all together'], [12, 'thuis · home']];
 
 export class StorySystem extends createSystem({ story: { required: [Story] } }) {
   readonly score = new Score();
@@ -22,11 +30,14 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
   private rig = new Group();
   /** user-controlled frame of the current model */
   private pivot = new Group();
-  private glow = new Glow();
+  private glow = new Glow(2400);
   private stars = new Glow(700);
   private hands = new Hands();
   private capBoard = new Board(2048, 640, 2.7);
-  private clockBoard = new Board(1280, 150, 1.6);
+  private clockBoard = new Board(1536, 230, 1.95);
+  /** The task, always in view: the sentence with its empty slot. */
+  private ribbon = new Board(1536, 130, 1.75);
+  private ribbonKey = '';
   private fade!: Mesh<SphereGeometry, MeshBasicMaterial>;
   private hints = new Map<object, Mesh>();
   private hint: Mesh | null = null;
@@ -61,17 +72,18 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
     this.world.createTransformEntity(this.rig, { persistent: true });
     this.rig.name = 'StoryRig';
     this.pivot.name = 'StoryPivot';
-    this.stages = [new CityStage(false), new TowerStage(), new RoomStage(), new NodeStage(), new GpuStage(), new ChipStage(), new MatrixStage(), new WordStage(), new CityStage(true)];
+    this.stages = [new CityStage(false), new TowerStage(), new RoomStage(), new SoftwareStage(), new NodeStage(), new GpuStage(), new TokenStage(), new TransformerStage(), new ChipStage(), new MatrixStage(), new WordStage(), new MemoryStage(), new CityStage(true)];
     this.stages.forEach((s, i) => { s.root.visible = i === 0; s.root.name = `Stage${i}`; this.pivot.add(s.root); });
     const key = new DirectionalLight('#eef2ff', 1.7), rim = new DirectionalLight('#ffbe7a', 0.9);
     key.position.set(-1.2, 2.6, 1.6);
     rim.position.set(1.8, 0.9, -1.4);
     this.rig.add(this.pivot, key, rim, key.target, rim.target, new HemisphereLight('#b9cbf0', '#1c2233', 0.95), new AmbientLight('#ffffff', 0.12), this.stars.points);
-    this.capBoard.mesh.position.set(0, 2.06, -2.25);
+    this.capBoard.mesh.position.set(0, 2.08, -2.25);
     this.capBoard.mesh.rotation.x = 0.13;
-    this.clockBoard.mesh.position.set(0, 2.6, -2.17);
+    this.clockBoard.mesh.position.set(0, 2.68, -2.15);
     this.clockBoard.mesh.rotation.x = 0.2;
-    this.rig.add(this.capBoard.mesh, this.clockBoard.mesh);
+    this.ribbon.mesh.position.set(0, 1.55, -2.22);
+    this.rig.add(this.capBoard.mesh, this.clockBoard.mesh, this.ribbon.mesh);
     this.fade = new Mesh(new SphereGeometry(0.3, 16, 12), new MeshBasicMaterial({ color: '#02040a', side: BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
     this.fade.renderOrder = 100;
     this.fade.frustumCulled = false;
@@ -128,7 +140,7 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
     if (this.st < s.steps.length - 1) {
       this.st++; this.p = 0;
       this.score.ping(7, 0.14);
-    } else if (this.ch === 7) this.startZoom(5, true); // the word flies all the way back out
+    } else if (this.ch === MEMORY) this.startZoom(WAY_OUT[0], true); // the word flies all the way back out
     else this.startZoom((this.ch + 1) % this.stages.length);
   }
 
@@ -144,8 +156,8 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
     }
     if (!z.swapped) {
       z.swapped = true;
-      const last = z.rewind && z.to === 0;
-      this.enter(last ? 8 : z.to);
+      const last = z.rewind && z.to === HOME;
+      this.enter(z.to);
       if (z.rewind && !last) { this.st = this.stages[z.to].steps.length - 1; this.p = 1; }
     }
     const n = this.stages[this.ch], u = ease(Math.min(1, z.t * 2 - 1));
@@ -153,7 +165,7 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
     if (z.t >= 1) {
       this.home(n);
       this.zoom = null;
-      if (z.rewind && this.ch !== 8) this.startZoom(this.ch - 1, true);
+      if (z.rewind && this.ch !== HOME) this.startZoom(WAY_OUT[WAY_OUT.indexOf(this.ch) + 1], true);
     }
     return 1 - span(z.t, 0.5, 0.8);
   }
@@ -330,33 +342,74 @@ export class StorySystem extends createSystem({ story: { required: [Story] } }) 
     this.capBoard.mesh.visible = !this.zoom?.rewind;
     const ms = step.clock[0] + (step.clock[1] - step.clock[0]) * this.p;
     // The rewind is story-telling, the clock stays at the end time.
-    const shownMs = this.zoom?.rewind || this.ch === 8 ? 227.2 : ms;
+    const shownMs = this.zoom?.rewind || this.ch >= MEMORY ? 227.2 : ms;
     const tall = 1.7 * s.ratio;
-    const you = s.ratio === 0 ? '' : tall >= 10 ? `${Math.round(tall)} m` : tall >= 1 ? `${tall.toFixed(1).replace('.', ',')} m` : `${Math.round(tall * 100)} cm`;
-    const text = `${shownMs.toFixed(1)}|${you}`;
+    const you = s.ratio === 0 ? s.where : 'jij bent  ·  you are  ' + ( tall >= 10 ? `${Math.round(tall)} m` : tall >= 1 ? `${tall.toFixed(1).replace('.', ',')} m` : `${Math.round(tall * 100)} cm`);
+    const text = `${shownMs.toFixed(1)}|${you}|${this.ch}`;
     if (text !== this.shownClock) {
       this.shownClock = text;
       this.clockBoard.draw((c, w, h) => {
         c.textBaseline = 'middle';
-        c.textAlign = you ? 'left' : 'center';
+        c.textAlign = 'left';
         c.fillStyle = '#ffb347';
         c.font = `700 84px ${FONT}`;
-        c.fillText(`${shownMs.toFixed(1).replace('.', ',')} ms`, you ? 40 : w / 2, h / 2);
-        if (you) {
-          c.textAlign = 'right';
-          c.fillStyle = '#cfe2ff';
-          c.font = `500 52px ${FONT}`;
-          c.fillText(`jij bent  ·  you are  ${you}`, w - 40, h / 2);
+        c.fillText(`${shownMs.toFixed(1).replace('.', ',')} ms`, 30, 62);
+        c.textAlign = 'right';
+        c.fillStyle = '#cfe2ff';
+        c.font = `500 46px ${FONT}`;
+        c.fillText(you, w - 30, 64, w - 480);
+        // where are we in the story?
+        const n = this.stages.length, act = ACTS.filter(([k]) => k <= this.ch).length - 1, gap = 12, bw = (w - 60 - gap * (n - 1)) / n;
+        for (let k = 0; k < n; k++) {
+          c.fillStyle = k === this.ch ? '#ffb347' : k < this.ch ? '#5a7fb8' : '#22304f';
+          c.beginPath();
+          c.roundRect(30 + k * (bw + gap), 134, bw, 14, 7);
+          c.fill();
         }
+        c.textAlign = 'left';
+        c.fillStyle = '#9fb8de';
+        c.font = `500 38px ${FONT}`;
+        const x0 = 30 + ACTS[act][0] * (bw + gap);
+        c.fillText(ACTS[act][1], Math.min(x0, w - 30 - c.measureText(ACTS[act][1]).width), 190);
       });
       e.setValue(Story, 'statClockMs', shownMs);
     }
+    this.drawRibbon();
     if (e.getValue(Story, 'chapter') !== this.ch) e.setValue(Story, 'chapter', this.ch);
     if (e.getValue(Story, 'step') !== this.st) e.setValue(Story, 'step', this.st);
     e.setValue(Story, 'progress', this.p);
     e.setValue(Story, 'statPull', !!step.pull && !this.zoom);
     const h = this.hands.list, hs = `${this.holder}|${h[0].tracked ? 'L' : '-'}${h[0].pinch ? '*' : ''}${h[1].tracked ? 'R' : '-'}${h[1].pinch ? '*' : ''}`;
     if (e.getValue(Story, 'statHands') !== hs) e.setValue(Story, 'statHands', hs);
+  }
+
+  private drawRibbon(): void {
+    const show = !this.zoom?.rewind && ((this.ch >= TOKEN && this.ch <= MEMORY && this.ch !== MATRIX) || (this.ch === 5 && this.st === 2));
+    this.ribbon.mesh.visible = show;
+    if (!show) return;
+    const filled = this.ch === MEMORY || (this.ch === WORD && this.st === 1 && this.p > 0.9);
+    const blink = Math.floor(this.time * 1.6) % 2, key = `${filled}|${blink}`;
+    if (key === this.ribbonKey) return;
+    this.ribbonKey = key;
+    this.ribbon.draw((c, w, h) => {
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.font = `600 62px ${FONT}`;
+      const words = [`${TOKENS.slice(0, 5).join(' ')}?`, ...(filled ? [ANSWER[0]] : [])];
+      const widths = words.map((t) => c.measureText(t).width), slot = 190, total = widths.reduce((a, b) => a + b + 26, 0) + slot;
+      let x = (w - total) / 2;
+      words.forEach((t, i) => { c.fillStyle = i ? '#ffc169' : '#eef3fc'; c.fillText(t, x, h / 2); x += widths[i] + 26; });
+      c.strokeStyle = '#ffb347';
+      c.fillStyle = blink ? 'rgba(255,154,46,0.38)' : 'rgba(255,154,46,0.1)';
+      c.lineWidth = 6;
+      c.beginPath();
+      c.roundRect(x, 18, slot, h - 36, 24);
+      c.fill();
+      c.stroke();
+      c.textAlign = 'center';
+      c.fillStyle = '#ffd79a';
+      c.fillText('?', x + slot / 2, h / 2 + 3);
+    });
   }
 
   /** Turn the stage to face the viewer and fit it to their eye height (standing or seated). */

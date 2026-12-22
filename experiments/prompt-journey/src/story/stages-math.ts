@@ -20,12 +20,13 @@ const cellY = (y0: number, r: number) => y0 - (r - (N - 1) / 2) * CELL;
 
 export class MatrixStage extends Stage {
   readonly ratio = 0;
+  readonly where = 'in één tensor core  ·  inside one tensor core';
   readonly place = V(0, 0.86, -0.72);
   readonly focus = V(X.c, Y.c, 0);
   readonly steps: Step[] = [
-    { cap: CAP.matIntro, dur: 12, clock: [T - 6, T - 5] },
-    { cap: CAP.matSlide, clock: [T - 5, T - 4], pull: { path: [V(-0.38, -0.05, 0.12), V(0.38, -0.05, 0.12)], hint: HINT.slider } },
-    { cap: CAP.matMany, dur: 17, clock: [T - 4, T - 1] },
+    { cap: CAP.matIntro, dur: 11, clock: [T - 6, T - 5] },
+    { cap: CAP.matSlide, clock: [T - 5, T - 4], pull: { path: [V(-0.38, -0.13, 0.12), V(0.38, -0.13, 0.12)], hint: HINT.slider } },
+    { cap: CAP.matMany, dur: 12, clock: [T - 4, T - 1] },
   ];
   private cells = new InstancedMesh(new BoxGeometry(CELL * 0.93, CELL * 0.93, 0.02), new MeshLambertMaterial(), 3 * N * N);
   private faceC: Board;
@@ -42,6 +43,7 @@ export class MatrixStage extends Stage {
 
   constructor() {
     super();
+    this.root.scale.setScalar(0.88);
     this.cells.frustumCulled = false;
     const face = (x: number, y: number, M: number[][] | null) => {
       const b = new Board(768, 768, N * CELL);
@@ -71,7 +73,7 @@ export class MatrixStage extends Stage {
       this.root.add(l);
       l.position.set(x, y, 0.01);
     }
-    this.add(this.line.mesh, 0, -0.125, 0.1);
+    this.add(this.line.mesh, 0, -0.045, 0.06);
     this.many.mesh.userData.billboard = true;
     this.add(this.many.mesh, 0, -0.09, 0.14);
 
@@ -186,15 +188,17 @@ export class MatrixStage extends Stage {
 
 export class WordStage extends Stage {
   readonly ratio = 0;
+  readonly where = 'de uitkomst  ·  the result';
   readonly place = V(0, 0.92, -0.78);
   readonly focus = V(-0.4, 0.75, 0.1);
   readonly steps: Step[] = [
-    { cap: CAP.odds, dur: 11, clock: [T - 1, T] },
-    { cap: CAP.word, clock: [T, T], pull: { path: [V(-0.4, 0.5, 0.07), V(-0.38, 0.8, 0.12)], hint: HINT.word } },
+    { cap: CAP.odds, dur: 10, clock: [T - 1, T] },
+    { cap: CAP.word, clock: [T, T], pull: { path: [V(-0.4, 0.5, 0.07), V(0.16, 0.62, 0.05)], hint: HINT.word } },
   ];
   private bars: Mesh[] = [];
   private words: Mesh[] = [];
   private pct: Mesh[] = [];
+  private flyTo = V(0.56, 0.12, -0.02);
   constructor() {
     super();
     CANDIDATES.forEach(([w, p], i) => {
@@ -216,14 +220,15 @@ export class WordStage extends Stage {
       const h = Math.max(0.004, 0.0068 * p * s + Math.abs(wob));
       this.bars[i].scale.y = h;
       this.pct[i].visible = grow > 0.7;
-      this.words[i].position.y = h + 0.06 + (i ? 0 : 0.3 * fly);
+      this.words[i].position.y = h + 0.06 + (i ? 0 : this.flyTo.y * fly);
+      if (i === 0) this.words[i].position.x = -0.4 + this.flyTo.x * fly;
       if (i === 0) this.words[i].scale.setScalar(1 + 0.8 * fly);
       if (i) this.words[i].visible = fly < 0.5;
     });
     const y = this.words[0].position.y;
     if (grow > 0.75) for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2 + c.time * 1.5;
-      c.glow.p(-0.4 + Math.cos(a) * 0.15, y + Math.sin(a) * 0.06, 0.08, 0.03, C.amber, 0.7);
+      c.glow.p(this.words[0].position.x + Math.cos(a) * 0.15, y + Math.sin(a) * 0.06, 0.08, 0.03, C.amber, 0.7);
     }
   }
 }

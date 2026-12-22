@@ -2,10 +2,10 @@ import { createComponent, Types } from '@iwsdk/core';
 
 /** The whole show's state. Jump anywhere: set gotoChapter + gotoStep, then bump gotoCount. */
 export const Story = createComponent('Story', {
-  chapter: { type: Types.Int32, default: 0, min: 0, max: 8 },
+  chapter: { type: Types.Int32, default: 0, min: 0, max: 12 },
   step: { type: Types.Int32, default: 0, min: 0 },
   progress: { type: Types.Float32, default: 0, min: 0, max: 1, help: 'read-only' },
-  gotoChapter: { type: Types.Int32, default: 0, min: 0, max: 8 },
+  gotoChapter: { type: Types.Int32, default: 0, min: 0, max: 12 },
   gotoStep: { type: Types.Int32, default: 0, min: 0 },
   gotoProgress: { type: Types.Float32, default: 0, min: 0, max: 1 },
   gotoCount: { type: Types.Int32, default: 0, help: 'Bump to jump to gotoChapter/gotoStep/gotoProgress' },

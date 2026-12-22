@@ -1,12 +1,12 @@
 /** Science Park, the tower, the server room. */
-import { Mesh, Object3D, Vector3 } from '@iwsdk/core';
+import { Object3D, Vector3 } from '@iwsdk/core';
 import {
   CITY_K, cityUniforms, floorY, OFFICE_AT, TOWER_AT, TOWER_FLOORS, TOWER_K, towerUniforms,
 } from '../scene-assets/campus.scene-asset.js';
 import { hash } from '../scene-assets/lib/kit.js';
 import { RACK, rackX, STATIONS } from '../scene-assets/machine.scene-asset.js';
 import { models } from '../scene-assets/models.js';
-import { ANSWER, ANSWER_EN, CAP, CLOCK, HINT, PROMPT, STATION_NAMES } from './content.js';
+import { ANSWER, ANSWER_EN, CAP, CLOCK, HINT, PROMPT } from './content.js';
 import { Board, FONT, label } from './draw.js';
 import { C, comet, Ctx, ease, fract, lerp, OTHERS, Path, span, Stage, Step, V } from './stage.js';
 
@@ -49,13 +49,13 @@ export class CityStage extends Stage {
     const T = CLOCK.total;
     this.steps = closing
       ? [
-          { cap: CAP.home, dur: 7, clock: [T, T] },
-          { cap: CAP.stream, dur: 15, clock: [T, T] },
-          { cap: CAP.finale, dur: 18, clock: [T, T] },
+          { cap: CAP.home, dur: 6, clock: [T, T] },
+          { cap: CAP.stream, dur: 12, clock: [T, T] },
+          { cap: CAP.finale, dur: 15, clock: [T, T] },
           { cap: CAP.finale, clock: [T, T], pull: { path: [office.clone(), office.clone().add(V(0, 0.18, 0.05))], hint: HINT.again } },
         ]
       : [
-          { cap: CAP.intro, dur: 14, clock: [0, 0] },
+          { cap: CAP.intro, dur: 13, clock: [0, 0] },
           { cap: CAP.fibre, clock: [0, 0], pull: { path: FIBRE, hint: HINT.fibre, gain: 1.15 } },
         ];
   }
@@ -133,7 +133,7 @@ export class TowerStage extends Stage {
   private h = 73 * TOWER_K;
   readonly steps: Step[] = [
     { cap: CAP.facade, clock: [0, 0], pull: { path: [V(0.12, this.h * 0.97, 0.27), V(0.12, 0.12, 0.27)], hint: HINT.facade } },
-    { cap: CAP.floor, dur: 13, clock: [0, 0] },
+    { cap: CAP.floor, dur: 10, clock: [0, 0] },
   ];
   private way = new Path([V(0.8, 0.02, 0.1), V(-0.3, 0.02, 0.1), V(-0.34, 0.05, 0.06), V(-0.34, this.y, 0.06), V(0.1, this.y, 0.06), this.focus]);
   private last = -1;
@@ -166,78 +166,34 @@ export class TowerStage extends Stage {
 export class RoomStage extends Stage {
   readonly ratio = 12;
   readonly place = V(0, 0.92, -0.82);
-  private nodeX = rackX(STATIONS[5]);
+  private nodeX = rackX(STATIONS[3]);
   private nodeY = 0.095;
-  readonly focus = V(this.nodeX - 0.02, this.nodeY, 0.44);
+  readonly focus = V(this.nodeX, this.nodeY, 0.44);
   readonly steps: Step[] = [
-    { cap: CAP.room, dur: 11, clock: [0, 0] },
-    { cap: CAP.pipeline, dur: 24, clock: [0, CLOCK.gateway] },
-    { cap: CAP.rack, clock: [CLOCK.gateway, CLOCK.gateway], pull: { path: [V(this.nodeX, this.nodeY, 0.27), V(this.nodeX - 0.02, this.nodeY + 0.01, 0.5)], hint: HINT.rack } },
+    { cap: CAP.room, dur: 10, clock: [0, 0] },
+    { cap: CAP.rack, clock: [0, 0], pull: { path: [V(this.nodeX, this.nodeY, 0.27), V(this.nodeX, this.nodeY + 0.01, 0.5)], hint: HINT.rack } },
   ];
   private node: Object3D;
-  private tags: Mesh[] = [];
-  private way: Path;
-  private stops: number[] = [];
-  private lastStop = -1;
   private trays: Path[] = [];
+  private way = new Path([V(-0.6, 0.24, 0.2), V(this.nodeX, 0.24, 0.2), V(this.nodeX, 0.24, 0.257), V(this.nodeX, this.nodeY, 0.257)]);
 
   constructor() {
     super();
     const m = models.room.clone();
     this.root.add(m);
     this.node = m.getObjectByName('Node')!;
-    const z = RACK.front + RACK.d / 2 + 0.012, pts: Vector3[] = [V(-0.6, 0.24, 0.2), V(rackX(1) - 0.02, 0.24, 0.2)];
-    const marks: number[] = [];
-    STATIONS.forEach((r, i) => {
-      const x = rackX(r);
-      pts.push(V(x, 0.24, z), V(x, 0.1, z));
-      marks.push(pts.length - 1);
-      if (i < 5) pts.push(V(x + 0.012, 0.24, z));
-      const [n, nl, en] = STATION_NAMES[i];
-      const tag = label(n, nl, en, 0.215, '#ffffff');
-      this.tags.push(tag);
-      this.add(tag, x, 0.33, 0.24);
-    });
-    this.way = new Path(pts);
-    let acc = 0;
-    for (let i = 1; i < pts.length; i++) {
-      acc += pts[i].distanceTo(pts[i - 1]);
-      if (marks.includes(i)) this.stops.push(acc / this.way.total);
-    }
     for (const zz of [RACK.front, -0.06, -0.3]) this.trays.push(new Path([V(-0.54, 0.237, zz), V(0.54, 0.237, zz)]));
   }
-
   update(c: Ctx): void {
-    const g = c.glow, t = c.time, run = this.at(c, 1), pull = this.at(c, 2);
-    this.node.position.set(this.nodeX - 0.02 * pull, this.nodeY + 0.01 * pull, RACK.front + 0.005 + 0.25 * pull);
+    const g = c.glow, t = c.time, pull = this.at(c, 1);
+    this.node.position.set(this.nodeX, this.nodeY + 0.01 * pull, RACK.front + 0.005 + 0.25 * pull);
     this.trays.forEach((path, r) => {
       for (let i = 0; i < 34; i++) {
         path.at(fract(hash(i + r * 40) + t * (0.08 + 0.1 * hash(i + 90)) * (i % 3 ? 1 : -1)), tmp);
         g.p(tmp.x, tmp.y, tmp.z + (hash(i) - 0.5) * 0.03, 0.012, OTHERS[i % 3], 0.8);
       }
     });
-    // Dwell at every stop: travel 40 % of the slot, wait 60 %
-    const s = run * 6, stop = Math.min(5, Math.floor(s)), from = stop ? this.stops[stop - 1] : 0;
-    const u = lerp(from, this.stops[stop], ease(span(s - stop, 0, 0.42)));
-    const arrived = c.step >= 1 ? (s - stop > 0.4 ? stop : stop - 1) : -1;
-    this.tags.forEach((tag, i) => {
-      tag.visible = c.step === 0 ? false : c.step === 1 ? i <= Math.max(0, stop) && i >= stop - 1 : i === 5 && pull < 0.3;
-      tag.scale.setScalar(i === arrived || (c.step === 2 && i === 5) ? 1.15 : 0.85);
-    });
-    if (c.step === 1) {
-      // other people's questions take the same route
-      for (let i = 0; i < 9; i++) comet(g, this.way, fract(t * 0.07 + i / 9), 0.018, OTHERS[i % 3], 6, 0.03, 0.7);
-      comet(g, this.way, u, 0.045, C.amber, 18, 0.07);
-      if (arrived !== this.lastStop && arrived >= 0) c.ping(arrived * 2, 0.16);
-      this.lastStop = arrived;
-      if (arrived >= 0) {
-        const x = rackX(STATIONS[arrived]);
-        for (let i = 0; i < 20; i++) {
-          const a = (i / 20) * Math.PI * 2 + t * 2;
-          g.p(x + Math.cos(a) * 0.036, 0.09 + Math.sin(a) * 0.08, 0.262, 0.014, C.amber, 0.7);
-        }
-      }
-    }
-    if (c.step === 2) g.p(this.node.position.x, this.node.position.y, this.node.position.z + 0.045, 0.05, C.amber, 0.5);
+    if (c.step === 0) comet(g, this.way, ease(span(c.p, 0.3, 0.85)), 0.045, C.amber, 18, 0.12);
+    if (c.step === 1 || c.p > 0.85) g.p(this.node.position.x, this.node.position.y, this.node.position.z + 0.045, 0.05, C.amber, 0.5);
   }
 }

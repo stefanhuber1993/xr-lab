@@ -25,6 +25,8 @@ export abstract class Stage {
   abstract readonly steps: Step[];
   /** "1 : n"; how much smaller than reality the model is */
   abstract readonly ratio: number;
+  /** shown instead of a size when the place is not physical */
+  readonly where: string = '';
   /** model origin relative to the viewer's floor point */
   abstract readonly place: Vector3;
   /** where the zoom goes into */

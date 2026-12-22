@@ -16,7 +16,7 @@ export class NodeStage extends Stage {
   readonly focus = V(NODE.gpuX, 0.4, gpuZ(HERO_GPU));
   readonly steps: Step[] = [
     { cap: CAP.lid, clock: [G, G], pull: { path: [V(0, NODE.tall + 0.012, 0.21), V(0, NODE.tall + 0.34, 0.16)], hint: HINT.lid } },
-    { cap: CAP.bus, dur: 14, clock: [G, G + 1] },
+    { cap: CAP.bus, dur: 10, clock: [G, G + 1] },
     { cap: CAP.gpu, clock: [G + 1, G + 1], pull: { path: [V(NODE.gpuX, 0.15, gpuZ(HERO_GPU)), V(NODE.gpuX, 0.42, gpuZ(HERO_GPU))], hint: HINT.gpu } },
   ];
   private lid: Object3D;
@@ -55,24 +55,18 @@ export class NodeStage extends Stage {
   }
 }
 
-/** Colours of eight people sharing the GPU; number 0 is you. */
-const USERS = ['#ff9a2e', '#3fd0c8', '#8f7bff', '#ff6f91', '#6fdc7a', '#e8d25a', '#58a8ff', '#d98cff'].map((h) => new Color(h));
-
 export class GpuStage extends Stage {
   readonly ratio = 1 / 3;
   readonly place = V(0, 0.98, -0.72);
   readonly focus = V(GPU.dieX, GPU.top, 0);
   readonly steps: Step[] = [
     { cap: CAP.cooler, clock: [G + 1, G + 1], pull: { path: [V(0, 0.11, 0.15), V(0, 0.42, 0.1)], hint: HINT.cooler } },
-    { cap: CAP.memory, dur: 15, clock: [G + 1, G + 2] },
-    { cap: CAP.batch, dur: 16, clock: [G + 2, G + 4] },
-    { cap: CAP.die, clock: [G + 4, G + 4], pull: { path: [V(GPU.dieX + 0.05, 0.27, 0.16), V(GPU.dieX, GPU.top + 0.01, 0)], hint: HINT.die } },
+    { cap: CAP.memory, dur: 13, clock: [G + 1, G + 1] },
+    { cap: CAP.die, clock: [G + 1, G + 1], pull: { path: [V(GPU.dieX + 0.05, 0.27, 0.16), V(GPU.dieX, GPU.top + 0.01, 0)], hint: HINT.die } },
   ];
   private cooler: Object3D;
   private tiles: InstancedMesh;
   private weights: Path[] = [];
-  private lanes: Path[] = [];
-  private col = new Color();
   private slate = new Color('#2d62b5');
   private empty = new Color('#1a2338');
   private drawn = -1;
@@ -95,38 +89,22 @@ export class GpuStage extends Stage {
     this.tag = label('96 GB', '', '', 0.2, '#cfe2ff');
     this.add(this.tag, 0.4, 0.3, -0.2);
     for (const [x, z] of MEM) this.weights.push(new Path([V(x, 0.014, z), V(lerp(x, GPU.dieX, 0.5), 0.05, z * 0.5), V(GPU.dieX, 0.026, 0)]));
-    for (let u = 0; u < 8; u++) this.lanes.push(new Path([V(0.52, 0.07, -0.12 + u * 0.034), V(0.16, 0.07, -0.09 + u * 0.026), V(GPU.dieX, 0.03, -0.028 + u * 0.008)]));
   }
   update(c: Ctx): void {
-    const g = c.glow, t = c.time, off = this.at(c, 0), mem = this.at(c, 1), bat = this.at(c, 2);
+    const g = c.glow, t = c.time, off = this.at(c, 0), mem = this.at(c, 1);
     const away = c.step >= 1 ? ease(span(mem, 0, 0.1)) : 0;
     this.cooler.position.set(0.1 * away, 0.03 + 0.31 * off - 0.36 * away, -0.52 * away);
     this.cooler.rotation.x = -1.2 * away;
     this.cooler.scale.setScalar(1 - 0.999 * away);
     this.tiles.visible = this.tag.visible = c.step >= 1 && mem > 0.1;
-    const loaded = Math.floor(63 * span(mem, 0.12, 0.85)), kv = Math.floor(29 * span(bat, 0.05, 0.95));
-    if (loaded * 100 + kv !== this.drawn) {
-      this.drawn = loaded * 100 + kv;
-      for (let i = 0; i < 96; i++) {
-        let col = this.empty;
-        if (i < loaded) col = this.slate;
-        else if (i >= 63 && i - 63 < kv) col = USERS[Math.floor(hash(i) * 8) % 8];
-        // Your pages sit wherever there was room: that is what paged attention is about.
-        if (i >= 63 && i - 63 < kv && [2, 9, 17, 25].includes(i - 63)) col = USERS[0];
-        this.tiles.setColorAt(i, this.col.copy(col));
-      }
+    const loaded = Math.floor(63 * span(mem, 0.12, 0.85));
+    if (loaded !== this.drawn) {
+      this.drawn = loaded;
+      for (let i = 0; i < 96; i++) this.tiles.setColorAt(i, i < loaded ? this.slate : this.empty);
       this.tiles.instanceColor!.needsUpdate = true;
     }
-    if (c.step === 1 || c.step === 2) {
-      this.weights.forEach((p, i) => { for (let j = 0; j < 4; j++) comet(g, p, fract(t * 0.6 + j / 4 + hash(i)), 0.013, C.blue, 5, 0.12, 0.4); });
-    }
-    if (c.step === 2) {
-      this.lanes.forEach((p, u) => {
-        const n = u === 0 ? 1 : 1 + (u % 3);
-        for (let j = 0; j < n + 2; j++) comet(g, p, fract(t * 0.32 + j / (n + 2) + hash(u)), u === 0 ? 0.032 : 0.02, USERS[u], 7, 0.07, u === 0 ? 0.9 : 0.55);
-      });
-    }
-    if (off > 0.4) g.p(GPU.dieX, 0.035, 0, 0.13 + 0.02 * Math.sin(t * 9), C.amber, 0.22 + 0.12 * bat);
+    if (c.step === 1) this.weights.forEach((p, i) => { for (let j = 0; j < 4; j++) comet(g, p, fract(t * 0.6 + j / 4 + hash(i)), 0.013, C.blue, 5, 0.12, 0.4); });
+    if (off > 0.4) g.p(GPU.dieX, 0.035, 0, 0.13 + 0.02 * Math.sin(t * 9), C.amber, 0.22);
   }
 }
 
@@ -137,8 +115,8 @@ export class ChipStage extends Stage {
   private hero = tensorPos(HERO_CORE, 1);
   readonly focus = V(this.hero[0], this.hero[1] + 0.27, this.hero[2] + 0.06);
   readonly steps: Step[] = [
-    { cap: CAP.chip, dur: 12, clock: [G + 4, G + 5] },
-    { cap: CAP.layers, dur: 20, clock: [G + 5, CLOCK.total - 6] },
+    { cap: CAP.chip, dur: 11, clock: [CLOCK.total - 12, CLOCK.total - 11] },
+    { cap: CAP.layers, dur: 14, clock: [CLOCK.total - 11, CLOCK.total - 6] },
     { cap: CAP.unit, clock: [CLOCK.total - 6, CLOCK.total - 6], pull: { path: [V(this.hero[0], this.hero[1] + 0.02, this.hero[2]), this.focus.clone()], hint: HINT.unit } },
   ];
   private unit: Object3D;
