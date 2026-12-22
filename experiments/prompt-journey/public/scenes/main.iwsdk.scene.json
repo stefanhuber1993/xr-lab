@@ -1,0 +1,92 @@
+{
+  "version": "iwsdk.scene.v1",
+  "units": "meters",
+  "components": {
+    "com.iwsdk.components.DomeGradient": {
+      "sky": [
+        0.006,
+        0.01,
+        0.028,
+        1
+      ],
+      "equator": [
+        0.02,
+        0.034,
+        0.075,
+        1
+      ],
+      "ground": [
+        0.004,
+        0.006,
+        0.014,
+        1
+      ],
+      "dither": true
+    },
+    "com.iwsdk.components.IBLGradient": {
+      "sky": [
+        0.55,
+        0.68,
+        1.0,
+        1
+      ],
+      "equator": [
+        0.22,
+        0.28,
+        0.42,
+        1
+      ],
+      "ground": [
+        0.05,
+        0.05,
+        0.08,
+        1
+      ],
+      "intensity": 1.0
+    }
+  },
+  "environment": {
+    "toneMapping": "none",
+    "exposure": 1,
+    "shadows": false,
+    "shadowMapType": "pcf"
+  },
+  "resources": {},
+  "authoring": {
+    "views": [
+      {
+        "id": "hero",
+        "role": "hero",
+        "projection": "perspective",
+        "position": [
+          0,
+          1.62,
+          0.35
+        ],
+        "target": [
+          0,
+          1.2,
+          -1
+        ],
+        "fov": 62
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "story",
+      "name": "Story",
+      "components": {
+        "Story": {
+          "chapter": 0,
+          "step": 0,
+          "progress": 0,
+          "gotoCount": 0,
+          "speed": 1,
+          "autoAfter": 30,
+          "sound": true
+        }
+      }
+    }
+  ]
+}

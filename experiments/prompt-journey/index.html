@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <link rel="icon" href="data:," />
+    <title>227 milliseconden · 227 milliseconds</title>
+    <style>
+      body { margin: 0; background: #060a16; overflow: hidden; }
+      #enter-vr {
+        position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 5;
+        padding: 18px 40px; border: 0; border-radius: 40px; background: #ffb347; color: #1b1204;
+        font: 600 20px Inter, Roboto, system-ui, sans-serif; cursor: pointer;
+      }
+      #credits { position: fixed; right: 12px; bottom: 8px; color: #7f8fb0; font: 12px system-ui, sans-serif; }
+    </style>
+  </head>
+  <body>
+    <div id="scene-container"></div>
+    <button id="enter-vr">Start in VR</button>
+    <div id="credits">3DBAG (CC BY 4.0) · BGT / Kadaster</div>
+    <script type="module" src="/src/index.ts"></script>
+  </body>
+</html>

@@ -112,3 +112,8 @@ Findings from earlier experiments that apply to new ones:
   `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keep it
   awake. A Guardian or safety dialog still blocks automation until someone
   clicks it in the headset.
+- **Points with custom attributes:** Three.js caps the draw count at the size of
+  the `position` attribute. Size it to the full capacity, even if unused.
+- **Real Dutch buildings:** `api.3dbag.nl` (LoD2.2 shapes) and PDOK's BGT API
+  (water, roads, trees) are open and work with `curl`; Python's urllib gets a 403.
+  See prompt-journey/tools.
